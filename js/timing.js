@@ -1435,10 +1435,32 @@ function renderDriverCamera(n, d, line, stint) {
 let lastFrame = 0, lastLiveFrame = 0, rafId = 0;
 const SVGNS = "http://www.w3.org/2000/svg";
 const pitSince = {};   // live: when each car was first seen in the pit lane
-function pitProgress(num, at) {   // how far through the pit lane a pitting car is (0..1)
-  if (mode === "replay") { const p = R.data.pits.find(x => x.n === num && x.in <= at && at <= x.out); return p ? (at - p.in) / (p.out - p.in) : 0.5; }
-  const since = pitSince[num] = pitSince[num] || at, lanes = Object.values(pitLog).map(s => s.dur * 1000).sort((a, b) => a - b);
-  return Math.min(0.97, (at - since) / (lanes.length ? lanes[lanes.length >> 1] : 22000));   // waits near the exit if it takes longer
+// Where in the pit lane a car is (0: the entry, 1: the exit). It drives at the speed limit (the lane in the usual time for a
+// pass through it), stops at its team's garage and drives out: the teams' garages in a row along the lane (alphabetically; the
+// two cars of a team side by side), so the cars in the pits stand apart, each at its own garage, instead of in a queue at the
+// exit (in qualifying and practice they wait there for minutes).
+function pitBox(num) {
+  const team = d => (driver(d).TeamName || "").toLowerCase(), mine = team(num);
+  const teams = [...new Set(Object.keys(S.DriverList || {}).map(team).filter(Boolean))].sort();
+  const mates = Object.keys(S.DriverList || {}).filter(n => team(n) === mine).sort((a, b) => a - b);
+  const i = Math.max(0, teams.indexOf(mine));
+  return .2 + .6 * i / Math.max(1, teams.length - 1) + .012 * Math.max(0, mates.indexOf(String(num)));
+}
+function pitProgress(num, at) {
+  const lanes = Object.values(pitLog).map(s => s.dur * 1000).sort((a, b) => a - b);
+  const drive = Math.max(9000, (lanes.length ? lanes[lanes.length >> 1] : 22000) - 2500);   // the lane end to end at the limit (a stop is ~2.5 s)
+  const box = pitBox(num);
+  const through = (from, to, t) => {   // in at from, out at to: drive to the box, stand there, drive out in time to leave at to
+    if (to - from <= drive * 1.05) return (t - from) / (to - from);
+    if (t - from < box * drive) return (t - from) / drive;
+    if (to - t < (1 - box) * drive) return 1 - (to - t) / drive;
+    return box;
+  };
+  if (mode === "replay") { const p = R.data.pits.find(x => x.n === num && x.in <= at && at <= x.out); return p ? through(p.in, p.out, at) : box; }
+  const since = pitSince[num] = pitSince[num] || at;
+  // live: a race's stop is a pass through (it waits near the exit if it takes longer); otherwise the car goes to its garage
+  if ((S.SessionInfo?.Type || "") === "Race") return Math.min(.97, through(since, since + drive + 2500, at));
+  return Math.min(box, (at - since) / drive);
 }
 function animateCars(ts) {   // each car: a dot on the racing line, with its tag just above it
   if (mode === "off") return;
@@ -1489,13 +1511,14 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       c.x += (px - c.x) * k; c.y += (py - c.y) * k;
       if (Math.hypot(px - c.x, py - c.y) < 0.5) c.inPit = true;
       c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true;
+      c.boxed = c.inPit && pf === pitBox(num);   // standing at its garage (the map moves it into its box)
     } else {
       if (c.inPit && mode !== "replay") live.jump(num);   // live: just out of the pits, straight to where the marks say
       c.inPit = false;
       // replay: exactly where its lap timing puts it. Live: where the live tracker has it (it never jumps or goes backwards)
       if (!(red && mode === "replay" && !(pitLane && pitLane.screen))) c.f = target;
       const [x, y, i, u] = pointAt(c.f);
-      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = false;
+      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = c.boxed = false;
     }
     c.line = +l.Line || 99; seen.add(num);
   }
@@ -1535,7 +1558,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
         z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
-        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, t: at,   // (race time: the onboard's speed, g and sun)
+        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, boxed: !!c.boxed && !red, t: at,   // (race time: the onboard's speed, g and sun)
         wet: +((S.WeatherData || {}).Rainfall || 0) > 0
       });
       geo.setLook(n, c.look || "");

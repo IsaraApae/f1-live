@@ -279,6 +279,17 @@ export async function createMap(el, { dark, onCar }) {
 
   // cars: a tag in the team colour standing up over a dot on the track (DOM markers, so they stay upright when tilted)
   const cars = new Map();
+  // a car standing at its garage (d.boxed) moves over from the fast lane into its box in front of the garages, easing across
+  function intoBox(c, at, boxed) {
+    c.box = (c.box || 0) + ((boxed ? 1 : 0) - (c.box || 0)) * .12;
+    if (c.box < .01 || !laneM || !tm) return at;
+    const p = toM(at); let best = 0, bd = Infinity;
+    laneM.forEach((q, i) => { const dd = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (dd < bd) { bd = dd; best = i; } });
+    if (bd > 400) return at;   // (not by the lane's main stretch: the entry or exit)
+    const a = laneM[Math.max(0, best - 2)], b = laneM[Math.min(laneM.length - 1, best + 2)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const off = -laneWall * (PIT_ROAD / 2 - 1.4) * c.box;   // the working lane, by the garages
+    return fromM([p[0] - (b[1] - a[1]) / L * off, p[1] + (b[0] - a[0]) / L * off]);
+  }
   function moveCar(n, at, d) {
     let c = cars.get(n);
     if (!c) {
@@ -290,6 +301,7 @@ export async function createMap(el, { dark, onCar }) {
       c = { e, m: new ml.Marker({ element: e, anchor: "bottom", offset: [0, 6] }).setLngLat(at).addTo(map), look: "" };
       cars.set(n, c);
     }
+    at = intoBox(c, at, d.boxed);
     c.m.setLngLat(at);
     if (c.z !== d.z) { c.z = d.z; c.e.style.zIndex = String(d.z); }   // the leader's tag on top
     // which way it's moving: from where it was a metre or more back (so a car standing still keeps its heading)
@@ -337,10 +349,11 @@ export async function createMap(el, { dark, onCar }) {
   // the pit lane up close, from the path a car drove through it: smoothed into the lane's middle, only the part away from the
   // track; white edges and the line between the fast and working lanes; the pit wall and its fence on the track's side, and a row
   // of garages (back wall, a divider every BOX metres, a roof) on the other
-  let pitPts = [], pitSteering = [], laneM = null;
+  let pitPts = [], pitSteering = [], laneM = null, laneRoad = null;
+  let laneWall = 1;   // which side of the lane the pit wall is (1: to the left of the way cars go); the garages are on the other   // laneRoad: the whole lane, entry and exit included (laneM: its main stretch)
   const fromM = ([x, y]) => [tm.x0 + x / (M * tm.k), tm.y0 + y / M];
   function pitLane() {
-    laneLine = null; laneM = null; set("pitlane", fc([])); set("pitbuild", fc([]));
+    laneLine = null; laneM = laneRoad = null; set("pitlane", fc([])); set("pitbuild", fc([]));
     if (!tm || pitPts.length < 5) return;
     let P = pitPts.map(toM);
     const R = []; let d = 0;   // every 2 m along it (d: how far into the next piece the next point is)
@@ -362,11 +375,12 @@ export async function createMap(el, { dark, onCar }) {
     }
     if (run[1] - run[0] < 15) return;
     const lane = P.slice(run[0], run[1]), nl = near.slice(run[0], run[1]);
-    laneM = lane;
+    laneM = lane; laneRoad = P;
     const tan = lane.map((p, i) => { const a = lane[Math.max(0, i - 2)], b = lane[Math.min(lane.length - 1, i + 2)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; });
     const left = tan.map(([x, y]) => [-y, x]);
     let side = 0; lane.forEach((p, i) => { const q = nl[i][1]; side += Math.sign((q[0] - p[0]) * left[i][0] + (q[1] - p[1]) * left[i][1]); });
-    const wall = side >= 0 ? 1 : -1, W = PIT_ROAD / 2;   // wall: the track's side (1: to the left of the way cars go)
+    const wall = side >= 0 ? 1 : -1, W = PIT_ROAD / 2;
+    laneWall = wall;   // wall: the track's side (1: to the left of the way cars go)
     const at = (i, off, fwd = 0) => fromM([lane[i][0] + left[i][0] * off + tan[i][0] * fwd, lane[i][1] + left[i][1] * off + tan[i][1] * fwd]);
     const offLine = off => lane.map((_, i) => at(i, off));
     set("pitlane", fc([line(lane.map(fromM), { k: "lane" }), line(offLine(W - .3), { k: "edge" }), line(offLine(-W + .3), { k: "edge" }), line(offLine(-wall), { k: "div" })]));
@@ -407,7 +421,7 @@ export async function createMap(el, { dark, onCar }) {
   function loadOnboard() {
     onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => console.warn("Onboard view unavailable", e));
   }
-  function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM } : null }); }
+  function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM, road: laneRoad } : null }); }
   // the 3D cars (js/car3d.js, with three.js), loaded the first time you ride with a car (if it can't load: just the tags)
   let car3 = null, carsP = null;
   function loadCars() {

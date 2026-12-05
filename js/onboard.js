@@ -346,7 +346,19 @@ export function buildWorld(T, tx, path, { name = "", pit = null, quality = 1 } =
     };
     const w = -pitSide;   // the track's side of the lane (1: its left)
     mats.lane = mats.asphalt.clone(); mats.lane.polygonOffset = true; mats.lane.polygonOffsetFactor = -1; mats.lane.polygonOffsetUnits = -2;
-    mesh(laneStrip(-W, W, .01, 12), mats.lane);
+    // the road: along the whole lane, so a car coming in or going out is on tarmac (Yas Marina 2026: a car at the exit stood on
+    // the sand, the road having been drawn only along the main stretch)
+    const road = pit.road && pit.road.length > L ? pit.road : lane, R = road.length;
+    const rt = road.map((_, i) => { const a = road[Math.max(0, i - 2)], b = road[Math.min(R - 1, i + 2)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; });
+    const rpos = [], ruv = [], ridx = [];
+    for (let i = 0; i < R; i++) {
+      const v = rpos.length / 3, [x, y] = road[i], [tx0, ty0] = rt[i];
+      rpos.push(x + ty0 * W, .01, -(y - tx0 * W), x - ty0 * W, .01, -(y + tx0 * W));
+      ruv.push(0, i * 2 / 12, 1, i * 2 / 12);
+      if (i) ridx.push(v - 2, v, v - 1, v - 1, v, v + 1);
+    }
+    const rg = new T.BufferGeometry(); rg.setAttribute("position", new T.Float32BufferAttribute(rpos, 3)); rg.setAttribute("uv", new T.Float32BufferAttribute(ruv, 2)); rg.setIndex(ridx); rg.computeVertexNormals();
+    mesh(rg, mats.lane);
     mesh(laneStrip(w * (W + 1), 0, [0, 1.1], 16, true), mats.wall, { cast: true });
     mesh(laneStrip(w * (W + 1.15), 0, [1.1, 3.8], 1, true), mats.fence, { receive: false });
     mats.garage = new T.MeshStandardMaterial({ color: 0xe8e9ec, roughness: .8, side: T.DoubleSide });
@@ -771,7 +783,7 @@ export async function createOnboard(box) {
     // the circuit as metres east and north (closed), its name (street circuits have their walls at the edge), where it is,
     // and the pit lane's middle line in metres
     setCircuit({ P, name, origin, pit }) {
-      const key = [P.length, P[0], name, pit?.lane?.length].join();
+      const key = [P.length, P[0], name, pit?.lane?.length, pit?.road?.length].join();
       if (key === circuit) return;
       circuit = key; place = origin || place;
       if (world) { scene.remove(world.group); world.dispose(); }
