@@ -14,9 +14,36 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
-  driver: { from: [-.01, 0, .813], to: [10, 0, -.14], fov: 78 } // wider seated view
+  // the broadcast onboard (T-cam): on the airbox just above and behind the helmet, looking down over the halo, so the helmet,
+  // wheel, halo, mirrors and front tyres frame the road as on TV, 14° down. hfov: as wide across as a 16:9 onboard (vertical FOV
+  // follows the box). (It looks at a point on the ground: aimed below it, MapLibre moves the camera back along the view.)
+  driver: { from: [-.30, 0, 1.18], to: [4.41, 0, 0], hfov: 86, onboard: true }
 };
 const FOV = 36.87;   // MapLibre's own (vertical, in degrees)
+const DEG = Math.PI / 180;
+// the vertical field of view for a ride: fixed, or worked out from how wide it should be across (kept sane in a tall box)
+const fovFor = (r, aspect) => r.hfov ? Math.max(50, Math.min(68, 2 * Math.atan(Math.tan(r.hfov / 2 * DEG) / (aspect || 1.78)) / DEG)) : r.fov || FOV;
+// The onboard camera is bolted to the chassis, so the car's own motion shows as the world tilting and shaking around a steady
+// cockpit. From race time, position and steering: speed, lateral and longitudinal g, then body roll and pitch (an F1 car is stiff:
+// about .3° of roll and .15° of pitch per g) and the camera mount's judder, stronger with speed.
+const ROLL_PER_G = .3, PITCH_PER_G = .15, MAX_ROLL = 2, MAX_PITCH = 1.2, SHAKE_PX = 1.4;
+export function bodyMotion(state, { t, at, steer, metres }) {
+  const s = state;
+  if (t == null || s.t == null || !s.at) { Object.assign(s, { t, at, v: s.v || 0, ax: 0, ay: 0, roll: 0, pitch: 0, shake: 0 }); return s; }
+  const dt = (t - s.t) / 1000;
+  if (dt <= 0 || dt > 2) { s.shake = 0; if (dt > 2 || dt < 0) Object.assign(s, { t, at }); return s; }   // paused (or a jump): hold still
+  const v = Math.min(110, metres(s.at, at) / dt), k = Math.min(1, dt / .35);   // m/s, smoothed over about a third of a second
+  const v0 = s.v; s.v += (v - s.v) * k;
+  const curve = Math.tan((steer || 0) / 10) / 3.4;   // the path's curvature from the wheel angle (steering ratio 10, wheelbase 3.4 m)
+  const ay = Math.max(-6, Math.min(6, s.v * s.v * curve / 9.81)), ax = Math.max(-6, Math.min(4, (s.v - v0) / dt / 9.81));
+  s.ay += (ay - s.ay) * k; s.ax += (ax - s.ax) * Math.min(1, dt / .5);
+  // a left turn (steer < 0) leans the car to the right; braking (ax < 0) dips the nose
+  s.roll = Math.max(-MAX_ROLL, Math.min(MAX_ROLL, -s.ay * ROLL_PER_G)) * DEG;
+  s.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, s.ax * PITCH_PER_G)) * DEG;
+  s.shake = Math.min(1, s.v / 85) * SHAKE_PX;
+  s.t = t; s.at = at;
+  return s;
+}
 
 // Approximate steering from the bend in the driven line. Points are in metres east and north.
 export function steeringProfile(points, closed, span) {
@@ -211,6 +238,8 @@ export async function createMap(el, { dark, onCar }) {
     const on = riding(), vis = (id, show) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) {} };   // (before the style loads: its style.load does it)
     for (const id of ["grass", "road", "road-pit", "pit-lines", "pit-div", "pit-build", "pit-fence", "pit-roof", "road-edge1", "road-edge-1", "kerb-w1", "kerb-w-1", "kerb-r1", "kerb-r-1", "cars3d"]) vis(id, on);
     if (on) loadCars();
+    if (on && RIDES[viewNow].onboard) loadOnboard();
+    el.classList.toggle("onboard", onboardOn()); onb?.show(onboardOn());
     // the clean look: of the base map only the ground and water, in daytime colours (from afar: the base map as it was)
     const paintOf = l => l.type === "background" ? "background-color" : "fill-color";
     for (const l of base) {
@@ -228,6 +257,7 @@ export async function createMap(el, { dark, onCar }) {
       const under = on ? "cars3d" : (map.getStyle().layers.find(l => l.type === "symbol") || {}).id;
       for (const id of ["b3d", "b3d-near"]) if (map.getLayer(id) && (!under || map.getLayer(under))) map.moveLayer(id, under);
     } catch (e) {}
+    if (!on || !RIDES[viewNow].onboard) { shake(0); try { map.setRoll(0); } catch (e) {} }   // level again off the onboard
     if (!on) { for (const c of cars.values()) c.e.classList.remove("away"); try { map.setVerticalFieldOfView(FOV); } catch (e) {} }
     for (const id of ["trk-edge", "trk-sec", "pit", "corners", "corners-n", "bats"]) vis(id, !on);
     el.classList.toggle("riding", on);
@@ -305,10 +335,10 @@ export async function createMap(el, { dark, onCar }) {
   // the pit lane up close, from the path a car drove through it: smoothed into the lane's middle, only the part away from the
   // track; white edges and the line between the fast and working lanes; the pit wall and its fence on the track's side, and a row
   // of garages (back wall, a divider every BOX metres, a roof) on the other
-  let pitPts = [], pitSteering = [];
+  let pitPts = [], pitSteering = [], laneM = null;
   const fromM = ([x, y]) => [tm.x0 + x / (M * tm.k), tm.y0 + y / M];
   function pitLane() {
-    laneLine = null; set("pitlane", fc([])); set("pitbuild", fc([]));
+    laneLine = null; laneM = null; set("pitlane", fc([])); set("pitbuild", fc([]));
     if (!tm || pitPts.length < 5) return;
     let P = pitPts.map(toM);
     const R = []; let d = 0;   // every 2 m along it (d: how far into the next piece the next point is)
@@ -330,6 +360,7 @@ export async function createMap(el, { dark, onCar }) {
     }
     if (run[1] - run[0] < 15) return;
     const lane = P.slice(run[0], run[1]), nl = near.slice(run[0], run[1]);
+    laneM = lane;
     const tan = lane.map((p, i) => { const a = lane[Math.max(0, i - 2)], b = lane[Math.min(lane.length - 1, i + 2)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; });
     const left = tan.map(([x, y]) => [-y, x]);
     let side = 0; lane.forEach((p, i) => { const q = nl[i][1]; side += Math.sign((q[0] - p[0]) * left[i][0] + (q[1] - p[1]) * left[i][1]); });
@@ -351,6 +382,7 @@ export async function createMap(el, { dark, onCar }) {
       feats.push(quad(i, i, -wall * (W + 2), -wall * (W + 2 + GARAGE), { k: "garage", b: 0, h: 6.4, c: "#e2e3e8" }, -.15, .15));
     set("pitbuild", fc(feats));
     nearFilters();
+    toOnboard();
   }
   function heading(c) {   // which way a car points: the way the track runs where it is (or, off the track, the way it's moving), smoothed
     let hx = c.mx, hy = c.my;
@@ -366,6 +398,14 @@ export async function createMap(el, { dark, onCar }) {
     const L = Math.hypot(hx, hy) || 1; hx /= L; hy /= L;
     if (c.hx == null) { c.hx = hx; c.hy = hy; } else { c.hx = c.hx * .8 + hx * .2; c.hy = c.hy * .8 + hy * .2; }
   }
+  // the Driver view's own renderer (js/onboard.js), loaded the first time it's picked; if it can't load, the Driver view
+  // stays on the map (the camera rig above)
+  let onb = null, onbP = null, circuitName = "";
+  const onboardOn = () => !!onb && riding() && !!RIDES[viewNow].onboard;
+  function loadOnboard() {
+    onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => console.warn("Onboard view unavailable", e));
+  }
+  function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM } : null }); }
   // the 3D cars (js/car3d.js, with three.js), loaded the first time you ride with a car (if it can't load: just the tags)
   let car3 = null, carsP = null;
   function loadCars() {
@@ -402,26 +442,57 @@ export async function createMap(el, { dark, onCar }) {
     const c = cars.get(camCar); if (!riding() || !c || !c.at) return;
     for (const o of cars.values()) if (o.at && metresBetween(o.at, c.at) < 400) heading(o);
     const list = [], ux = c.hx || 1, uy = c.hy || 0, k = Math.cos(lat * Math.PI / 180);
-    for (const o of cars.values()) {
+    for (const [id, o] of cars) {
       if (!o.at) continue;
       const dx = (o.at[0] - c.at[0]) * M * k, dy = (o.at[1] - c.at[1]) * M, dist = Math.hypot(dx, dy), ahead = dx * ux + dy * uy;
       // tags only for cars in sight: not far off, and from the road or the driver's seat not behind
       o.e.classList.toggle("away", dist > 400 || (viewNow !== "heli" && o !== c && ahead < -2));
       if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < 0 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
-      const own = o === c && viewNow === "driver";   // (riding behind its driver's head: the driver isn't drawn)
+      const own = o === c && RIDES[viewNow].onboard;   // (the onboard camera sits over its driver's helmet: the pod under the lens isn't drawn)
       let steer = 0;
       if (own && o.data.pathIndex != null) {
         const angles = o.data.pitting ? pitSteering : tm?.steering;
         const i = o.data.pathIndex, from = angles?.[i - 1] ?? 0, to = angles?.[i] ?? 0;
         steer = from + (to - from) * o.data.pathMix;
       }
-      list.push({ ...o.data, n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1), own, steer });
+      const body = own && !calm.matches ? bodyMotion(c.motion ||= {}, { t: o.data.t, at: o.at, steer, metres: metresBetween }) : null;
+      list.push({ ...o.data, n: o.e, id, at: o.at, hx: o.hx, hy: o.hy, angle: Math.atan2(o.hy || 0, o.hx || 1), own, steer, body, rig: own ? RIDES[viewNow] : null });
     }
-    if (car3) car3.show(list);
     drawMini(c);
     const r = RIDES[viewNow], from = along(c, r.from[0], r.from[1]), to = along(c, r.to[0], r.to[1]);
-    try { if (Math.abs(map.getVerticalFieldOfView() - (r.fov || FOV)) > .01) map.setVerticalFieldOfView(r.fov || FOV); } catch (e) {}
-    try { map.jumpTo(map.calculateCameraOptionsFromTo(ml.LngLat.convert(from), r.from[2], ml.LngLat.convert(to), r.to[2])); } catch (e) {}
+    const fov = fovFor(r, el.clientWidth / (el.clientHeight || 1));
+    if (onboardOn()) {   // the onboard renderer draws this view: the cars in circuit metres, the camera rides on the car
+      if (c.data.meeting && c.data.meeting !== circuitName) { circuitName = c.data.meeting; toOnboard(); }
+      shake(0);
+      onb.frame({ fov, t: c.data.t, wet: c.data.wet, list: list.map(d => {
+        const [x, y] = toM(d.at), hx = d.hx ?? 1, hy = d.hy ?? 0, L = Math.hypot(hx, hy) || 1;
+        return { ...d, n: d.id, x, y, hx: hx / L, hy: hy / L };
+      }) });
+      return;
+    }
+    if (car3) car3.show(list);
+    try { if (Math.abs(map.getVerticalFieldOfView() - fov) > .01) map.setVerticalFieldOfView(fov); } catch (e) {}
+    // onboard: the car's roll turns the camera about its view, its pitch tips the look up or down (the camera stays put; the 3D car
+    // turns the same way about the lens, so only the world moves), and the mount's judder shakes the picture
+    const m = r.onboard && !calm.matches ? c.motion : null;
+    let aim = to;
+    if (m && m.pitch) {   // the same ground point's line of sight, tipped: nearer when the nose dips, further when it lifts
+      const drop = r.from[2] - r.to[2], down = Math.atan2(drop, r.to[0] - r.from[0]) - m.pitch;
+      aim = along(c, r.from[0] + drop / Math.tan(Math.max(.05, down)), r.to[1]);
+    }
+    try {
+      const opts = map.calculateCameraOptionsFromTo(ml.LngLat.convert(from), r.from[2], ml.LngLat.convert(aim), r.to[2]);
+      map.jumpTo({ ...opts, roll: m ? m.roll / DEG : 0 });
+    } catch (e) {}
+    shake(m ? m.shake : 0);
+  }
+  let jolt = [0, 0];
+  function shake(px) {   // the whole picture (map, 3D cars and tags together), a little oversized so its edges never show
+    const box = map.getCanvasContainer();
+    if (!px) { if (jolt[0] || jolt[1]) { jolt = [0, 0]; box.style.transform = ""; } return; }
+    // jittery but not white noise: each frame moves part of the way to a new random offset
+    jolt = jolt.map(j => j * .45 + (Math.random() * 2 - 1) * px * .55);
+    box.style.transform = `translate3d(${jolt[0].toFixed(2)}px, ${(jolt[1] * 1.6).toFixed(2)}px, 0) scale(1.012)`;
   }
   function setLook(n, look) {   // f: someone else followed (fade), F: followed, b: in a battle, p: in the pit lane
     const c = cars.get(n); if (!c || c.look === look) return;
@@ -500,6 +571,6 @@ export async function createMap(el, { dark, onCar }) {
     view(v) { viewNow = v; moved = false; showRide(); if (!riding()) camera(true); },   // picking a view frames the circuit again (riding: the camera follows a car)
     theme(d) { if (d === mode) return; mode = d; map.setStyle(STYLE(d), { diff: false }); },
     resize() { map.resize(); },
-    destroy() { clearInterval(flash); ro.disconnect(); for (const n of [...cars.keys()]) dropCar(n); map.remove(); }
+    destroy() { clearInterval(flash); ro.disconnect(); for (const n of [...cars.keys()]) dropCar(n); onb?.destroy(); map.remove(); }
   };
 }

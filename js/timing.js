@@ -1499,7 +1499,8 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
         z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
-        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting
+        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, t: at,   // (race time: the onboard's speed, g and sun)
+        wet: +((S.WeatherData || {}).Rainfall || 0) > 0
       });
       geo.setLook(n, c.look || "");
     }

@@ -7,11 +7,11 @@ const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
 const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
-const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
-const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
+export const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
+export const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
 
 // Paint masks in model metres. The long axis points towards the nose and width is measured from its centreline.
-const COCKPIT_TRIM = {
+export const COCKPIT_TRIM = {
   shoulders: "smoothstep(.19, .25, side) * smoothstep(-1.1, -.65, x) * (1.0 - smoothstep(1.23, 1.50, x))",
   stripe: "(1.0 - smoothstep(.007, .014, abs(side - mix(.21, .112, smoothstep(.6, 2.55, x))))) * smoothstep(.24, .53, x) * (1.0 - smoothstep(2.45, 2.63, x)) * smoothstep(.40, .47, y)",
   collar: "(1.0 - smoothstep(.034, .068, abs(side - .21))) * smoothstep(-.30, -.21, x) * (1.0 - smoothstep(.49, .62, x)) * smoothstep(.54, .60, y)",
@@ -20,7 +20,7 @@ const COCKPIT_TRIM = {
 };
 let model;
 
-function loadModel() {
+export function loadModel() {
   return model ||= (async () => {
     const { GLTFLoader } = await import(GLTF);
     const asset = new URL("../models/formula-car.glb", import.meta.url);
@@ -122,7 +122,8 @@ export async function carLayer(ml) {
   function car(n, d) {
     let c = cars.get(n);
     if (!c) {
-      c = { g: new T.Group(), driver: [], detail: [], plates: [], key: "" };
+      c = { g: new T.Group(), rig: [], detail: [], plates: [], key: "" };
+      c.g.matrixAutoUpdate = false;   // (placed in show(): on the onboard, turned with the camera about its lens)
       if (steering) {
         c.wheel = new T.Group();
         c.wheel.position.copy(steering.centre);
@@ -134,8 +135,8 @@ export async function carLayer(ml) {
           m.position.copy(steering.centre).negate();
           c.wheel.add(m);
         } else c.g.add(m);
-        if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
-        if (k === "number") { c.plates.push(m); c.driver.push(m); }
+        if (["spine", "cam"].includes(k)) c.rig.push(m);   // (the onboard camera's pod and what's behind it: not drawn from the lens)
+        if (k === "number") { c.plates.push(m); c.rig.push(m); }
         if (WHEEL_DETAIL.has(k)) c.detail.push(m);
         if (k === "screen") c.screen = m;
       }
@@ -144,7 +145,7 @@ export async function carLayer(ml) {
         p.position.set(-1, .52, s * .278);
         p.rotation.y = s > 0 ? 0 : Math.PI;
         c.g.add(p);
-        c.driver.push(p);
+        c.rig.push(p);
         c.plates.push(p);
       }
       const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
@@ -163,6 +164,20 @@ export async function carLayer(ml) {
       for (const p of c.plates) p.material = number(d.num, ink(livery.team));
     }
     return c;
+  }
+
+  // The onboard camera turns about its own view (roll) and its own sideways axis (pitch), at the lens. The car it's bolted to
+  // turns the same way about the same point, so it stays still in the picture while the world tilts. In the car's metres:
+  // x forward, y up, z to its right (a ride's points are [forward, left, up]).
+  const lens = new T.Vector3(), view = new T.Vector3(), across = new T.Vector3(), UP = new T.Vector3(0, 1, 0);
+  const tilt = new T.Matrix4(), step = new T.Matrix4();
+  function aboutLens({ from, to }, { roll, pitch }) {
+    lens.set(from[0], from[2], -from[1]);
+    view.set(to[0], to[2], -to[1]).sub(lens).normalize();
+    across.crossVectors(view, UP).normalize();
+    return tilt.makeTranslation(lens.x, lens.y, lens.z)
+      .multiply(step.makeRotationAxis(view, roll)).multiply(step.makeRotationAxis(across, pitch))
+      .multiply(step.makeTranslation(-lens.x, -lens.y, -lens.z));
   }
 
   let renderer = null, origin = null, at0 = null, per = 1;
@@ -190,15 +205,17 @@ export async function carLayer(ml) {
       origin = new T.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new T.Vector3(s, -s, s)).multiply(new T.Matrix4().makeRotationX(Math.PI / 2));
     },
     // Each car carries its team, season, timing colour, number and tyre compound colour.
-    // The camera rides just behind the driver's head, hiding their helmet and the parts behind it.
+    // The onboard camera rides over the driver's helmet, hiding its own pod and the parts behind it.
     show(list) {
       const on = new Set();
       for (const d of list) {
         const c = car(d.n, d); on.add(d.n);
         const mc = ml.MercatorCoordinate.fromLngLat(d.at, 0);   // through MapLibre's own projection, so cars sit exactly where the camera and tags put them
         c.g.position.set((mc.x - at0.x) / per, 0, (mc.y - at0.y) / per); c.g.rotation.y = d.angle; c.g.visible = true;
+        c.g.updateMatrix();
+        if (d.own && d.body && d.rig) c.g.matrix.multiply(aboutLens(d.rig, d.body));
         if (c.wheel) c.wheel.quaternion.setFromAxisAngle(steering.axis, d.steer || 0);
-        for (const m of c.driver) m.visible = !d.own;
+        for (const m of c.rig) m.visible = !d.own;
         for (const m of c.detail) m.visible = d.own;
         if (c.screen && lcd) {
           if (d.own) lcd.update(d);
@@ -211,7 +228,7 @@ export async function carLayer(ml) {
 }
 
 // The display uses the session lap and the selected driver's stint, which are already in the tracker.
-function driverDisplay(T) {
+export function driverDisplay(T) {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 144;
