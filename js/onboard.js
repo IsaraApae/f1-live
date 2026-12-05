@@ -11,7 +11,7 @@
 // If anything here can't load, js/geomap.js keeps drawing these views on the map as before.
 import { ink } from "./util.js";
 import { cockpitPaint } from "./cockpit-paint.js";
-import { loadModel, COCKPIT_TRIM, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
+import { loadModel, paintZones, zonesOf, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
 
 const CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/";
 const THREE = CDN + "+esm", addon = p => CDN + "examples/jsm/" + p + "/+esm";   // (the same three as js/car3d.js)
@@ -456,22 +456,8 @@ function carKit(T, model, tx) {
   for (const side of ["fl", "fr"]) { wheels.tyre[side].computeBoundingBox(); hub[side] = wheels.tyre[side].boundingBox.getCenter(new T.Vector3()); }
 
   const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = (colour, [trim, accent] = [], chrome = false) => once(`p${colour}${trim}${accent}${chrome}`, () => {
-    const mat = new T.MeshPhysicalMaterial({ color: new T.Color(colour), roughness: chrome ? .18 : .34, metalness: chrome ? .6 : .12, clearcoat: .9, clearcoatRoughness: .1 });
-    if (trim) {
-      const point = "varying vec3 modelPoint;";
-      mat.customProgramCacheKey = () => trim;
-      mat.onBeforeCompile = shader => {
-        shader.uniforms.trimColour = { value: new T.Color(accent) };
-        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\n" + point).replace("#include <begin_vertex>", "#include <begin_vertex>\nmodelPoint = position;");
-        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\n" + point + "\nuniform vec3 trimColour;")
-          .replace("#include <color_fragment>", `#include <color_fragment>
-            float x = modelPoint.x, y = modelPoint.y, side = abs(modelPoint.z);
-            diffuseColor.rgb = mix(diffuseColor.rgb, trimColour, ${COCKPIT_TRIM[trim]});`);
-      };
-    }
-    return mat;
-  });
+  const paint = (colour, zones = [], chrome = false) => once(`p${colour}${JSON.stringify(zones)}${chrome}`, () => paintZones(T,
+    new T.MeshPhysicalMaterial({ color: new T.Color(colour), roughness: chrome ? .18 : .34, metalness: chrome ? .6 : .12, clearcoat: .9, clearcoatRoughness: .1 }), zones));
   tx.carbon.repeat.set(40, 40);
   const mats = {
     ...materials,
@@ -523,7 +509,7 @@ function carKit(T, model, tx) {
     const livery = cockpitPaint(d);
     for (const m of c.parts) {
       const k = m.userData.k, colour = { team: livery.team, halo: livery.halo, mirrors: livery.mirrors, nose: livery.nose, helmet: livery.team }[k];
-      if (colour) m.material = paint(colour, k === "team" ? livery.trim : undefined, livery.chrome);
+      if (colour) m.material = paint(colour, k === "team" ? zonesOf(livery) : [], livery.chrome);
       if (k === "ring") m.material = ring(d.tyre);
       if (k === "number") m.material = number(d.num, ink(livery.team));
     }
