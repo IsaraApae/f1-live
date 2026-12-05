@@ -18,22 +18,35 @@ export const COCKPIT_TRIM = {
   collar: "(1.0 - smoothstep(.034, .068, abs(side - .21))) * smoothstep(-.30, -.21, x) * (1.0 - smoothstep(.49, .62, x)) * smoothstep(.54, .60, y)",
   sidepods: "(1.0 - smoothstep(.045, .090, abs(side - .49))) * smoothstep(-.53, -.41, x) * (1.0 - smoothstep(.53, .70, x)) * smoothstep(.41, .49, y)",
   split: "1.0 - smoothstep(-.004, .004, modelPoint.z)",
-  lower: "(1.0 - smoothstep(.44, .50, y)) * (1.0 - smoothstep(1.7, 1.9, x))",                                                   // the car's lower sides (up to halfway up the sidepods; not the nose)
-  floor: "1.0 - smoothstep(.12, .17, y)",                                                   // the floor and its edges
-  frontWing: "smoothstep(2.12, 2.22, x) * (1.0 - smoothstep(.30, .36, y)) * smoothstep(.12, .16, side)",
-  rearWing: "(1.0 - smoothstep(-1.95, -1.85, x)) * smoothstep(.50, .56, y)",
-  fin: "(1.0 - smoothstep(.035, .05, side)) * (1.0 - smoothstep(-.7, -.55, x)) * smoothstep(.74, .80, y)",
-  cover: "(1.0 - smoothstep(.30, .36, side)) * smoothstep(-1.95, -1.85, x) * (1.0 - smoothstep(-.35, -.2, x)) * smoothstep(.55, .62, y)",
-  coverSide: "smoothstep(.12, .18, side) * (1.0 - smoothstep(.36, .42, side)) * smoothstep(-1.85, -1.7, x) * (1.0 - smoothstep(-.55, -.4, x)) * smoothstep(.42, .48, y)",
-  podTop: "smoothstep(.30, .36, side) * smoothstep(-1.3, -1.15, x) * (1.0 - smoothstep(.65, .8, x)) * smoothstep(.48, .54, y)",
-  podSide: "smoothstep(.30, .36, side) * smoothstep(-1.3, -1.15, x) * (1.0 - smoothstep(.65, .8, x)) * smoothstep(.2, .26, y) * (1.0 - smoothstep(.48, .54, y))",
-  podFront: "smoothstep(.30, .36, side) * smoothstep(.2, .35, x) * (1.0 - smoothstep(.65, .8, x)) * smoothstep(.2, .26, y)",
-  chassis: "(1.0 - smoothstep(.30, .36, side)) * smoothstep(.15, .3, x) * (1.0 - smoothstep(2.1, 2.2, x)) * smoothstep(.15, .2, y)",
-  noseTip: "smoothstep(2.4, 2.5, x) * (1.0 - smoothstep(.16, .2, side)) * smoothstep(.12, .16, y)",
-  rear: "1.0 - smoothstep(-.6, -.4, x)",
-  front: "smoothstep(.4, .6, x)"
+  // (edges a centimetre or two wide: crisp like paint, not sprayed)
+  lower: "(1.0 - smoothstep(.45, .47, y)) * (1.0 - smoothstep(1.78, 1.82, x))",               // the car's lower sides (up to halfway up the sidepods; not the nose)
+  floor: "1.0 - smoothstep(.14, .155, y)",                                                  // the floor and its edges
+  frontWing: "smoothstep(2.16, 2.19, x) * (1.0 - smoothstep(.32, .34, y)) * smoothstep(.13, .15, side)",
+  rearWing: "(1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.52, .54, y)",
+  rearWingTop: "(1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.88, .9, y)",              // the rear wing's top flap
+  fin: "(1.0 - smoothstep(.038, .045, side)) * (1.0 - smoothstep(-.64, -.6, x)) * smoothstep(.76, .78, y)",
+  cover: "(1.0 - smoothstep(.32, .34, side)) * smoothstep(-1.92, -1.88, x) * (1.0 - smoothstep(-.3, -.26, x)) * smoothstep(.58, .6, y)",
+  coverSide: "smoothstep(.14, .16, side) * (1.0 - smoothstep(.38, .40, side)) * smoothstep(-1.8, -1.75, x) * (1.0 - smoothstep(-.5, -.45, x)) * smoothstep(.44, .46, y)",
+  coverBand: "(1.0 - smoothstep(.012, .02, abs(y - mix(.50, .78, smoothstep(-1.9, -.5, x))))) * smoothstep(-1.9, -1.85, x) * (1.0 - smoothstep(-.42, -.38, x)) * smoothstep(.1, .12, side)",   // a stripe rising along the engine cover's side
+  podTop: "smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.5, .52, y)",
+  podSide: "smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.22, .24, y) * (1.0 - smoothstep(.5, .52, y))",
+  podFront: "smoothstep(.32, .34, side) * smoothstep(.26, .3, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.22, .24, y)",
+  podLine: "(1.0 - smoothstep(.008, .014, abs(y - .47))) * smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x))",   // a thin line along the sidepod
+  chassis: "(1.0 - smoothstep(.32, .34, side)) * smoothstep(.2, .24, x) * (1.0 - smoothstep(2.14, 2.17, x)) * smoothstep(.17, .19, y)",
+  chassisTop: "(1.0 - smoothstep(.1, .12, side)) * smoothstep(.6, .64, x) * (1.0 - smoothstep(2.4, 2.44, x)) * smoothstep(.5, .52, y)",   // a band along the top of the nose
+  noseTip: "smoothstep(2.44, 2.47, x) * (1.0 - smoothstep(.17, .19, side)) * smoothstep(.13, .15, y)",
+  endplates: "(smoothstep(2.16, 2.19, x) * smoothstep(.62, .64, side) + (1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.36, .38, side) * smoothstep(.52, .54, y)) * 1.0",   // the wings' end plates
+  rear: "1.0 - smoothstep(-.52, -.48, x)",
+  front: "smoothstep(.48, .52, x)"
 };
 // a material's areas: zones [[area, colour], ...], painted in order over its own colour
+// how the paint takes the light: most liveries gloss; a matte one (Red Bull) or satin (Mercedes' black) soaks it up
+export const FINISH = {
+  gloss: { roughness: .3, metalness: .06, clearcoat: .8, clearcoatRoughness: .12 },
+  satin: { roughness: .5, metalness: .08, clearcoat: .25, clearcoatRoughness: .4 },
+  matte: { roughness: .72, metalness: .02, clearcoat: 0 },
+  chrome: { roughness: .2, metalness: .6, clearcoat: .6, clearcoatRoughness: .15 }
+};
 export function paintZones(T, mat, zones) {
   zones = (zones || []).filter(([k]) => COCKPIT_TRIM[k]);
   if (!zones.length) return mat;
@@ -119,9 +132,8 @@ export async function carLayer(ml) {
     shadow: new T.MeshBasicMaterial({ map: shadeTexture, transparent: true, opacity: .53, depthWrite: false })
   };
   const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = (colour, zones = [], chrome = false) => once(`paint:${colour}:${JSON.stringify(zones)}:${chrome}`, () => paintZones(T, new T.MeshPhysicalMaterial({
-    color: new T.Color(colour), roughness: chrome ? .24 : .39, metalness: chrome ? .55 : .07,
-    specularIntensity: .42, clearcoat: .22, clearcoatRoughness: .28
+  const paint = (colour, zones = [], chrome = false, finish = "gloss") => once(`paint:${colour}:${JSON.stringify(zones)}:${chrome}:${finish}`, () => paintZones(T, new T.MeshPhysicalMaterial({
+    color: new T.Color(colour), ...FINISH[chrome ? "chrome" : finish] || FINISH.gloss, specularIntensity: .42
   }), zones));
   const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
   const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
@@ -176,7 +188,7 @@ export async function carLayer(ml) {
       for (const m of c.g.children) {
         const part = m.userData.k;
         const colour = livery[part === "spine" ? "team" : part];
-        if (colour) m.material = paint(colour, part === "team" && authored ? zonesOf(livery) : [], livery.chrome);
+        if (colour) m.material = paint(colour, part === "team" && authored ? zonesOf(livery) : [], livery.chrome, livery.finish);
         if (part === "ring") m.material = ring(d.tyre);
       }
       for (const p of c.plates) p.material = number(d.num, ink(livery.team));
