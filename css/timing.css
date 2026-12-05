@@ -188,7 +188,7 @@ small.u { color: var(--dim); font-size: 10px; }
 .gmap .obtag { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; padding: 2px 8px 2px 6px; border-left: 3px solid var(--tc, #888);
   background: #fff; color: #111; font: 800 12px/1.35 system-ui, sans-serif; letter-spacing: .06em; border-radius: 2px; box-shadow: 0 1px 4px rgba(0, 0, 0, .45); white-space: nowrap; }
 /* Road and Heli: a tag over every car; the one you follow in its team's colour */
-.gmap .obtag.own { background: var(--tc, #888); color: #fff; border-left-color: #fff; }
+.gmap .obtag.own { background: var(--tc, #888); color: #fff; border-left-color: #fff; z-index: 2; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
 .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) { opacity: .55; transform: scale(.85); transform-origin: bottom right; }   /* folded: a small ⓘ */
 @media (max-width: 1099px) { .gmap { height: clamp(340px, 60vh, 640px); } }

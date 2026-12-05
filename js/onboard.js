@@ -182,7 +182,9 @@ export function circuitPath(P, closed = true) {
   if (n0 < 3 || R.length < 10) return null;
   const n = R.length;
   let S = R;
-  for (let pass = 0; pass < 3; pass++) S = S.map((_, i) => { let x = 0, y = 0; for (let j = -3; j <= 3; j++) { const q = S[(i + j + n) % n]; x += q[0]; y += q[1]; } return [x / 7, y / 7]; });
+  // smoothed lightly: the cars run on the outline itself, and three passes over ±6 m pulled tight corners up to 2.4 m inside
+  // them (a car on the kerb at Yas Marina); two over ±2 m smooth the outline's kinks and stay within 0.7 m of it
+  for (let pass = 0; pass < 2; pass++) S = S.map((_, i) => { let x = 0, y = 0; for (let j = -1; j <= 1; j++) { const q = S[(i + j + n) % n]; x += q[0]; y += q[1]; } return [x / 3, y / 3]; });
   const T = S.map((_, i) => { const a = S[(i - 1 + n) % n], b = S[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; });
   const N = T.map(([x, y]) => [-y, x]);   // to the left
   // signed curvature (1/m, left turns positive), then smoothed over about 40 m
@@ -734,16 +736,25 @@ export async function createOnboard(box) {
 
     if (chase) {   // a tag over every car in sight, pinned to it
       tag.hidden = true;
-      const far = from[2] > 10 ? 400 : 200, seen = new Set();
+      const far = from[2] > 10 ? 400 : 200, seen = new Set(), spots = [];
+      camera.getWorldPosition(eye);
       for (const d of list) {
         const c = cars.get(d.n); if (!c?.root.visible) continue;
-        c.root.getWorldPosition(p3); const dist = p3.distanceTo(own.root.position); p3.y += 1.25;
+        c.root.getWorldPosition(p3); const dist = p3.distanceTo(own.root.position), lens = p3.distanceTo(eye); p3.y += 1.25;
         const s = p3.clone().project(camera);
         if (s.z >= 1 || Math.abs(s.x) > 1 || Math.abs(s.y) > 1 || dist > far) continue;
+        spots.push({ d, lens, x: (s.x * .5 + .5) * box.clientWidth, y: (-s.y * .5 + .5) * box.clientHeight });
+      }
+      // two tags in one spot: the car nearer the lens hides the other (a car just ahead, behind the one you follow), and the
+      // followed car's tag always shows
+      spots.sort((a, b) => (b.d.own ? 1 : 0) - (a.d.own ? 1 : 0) || a.lens - b.lens);
+      const kept = [];
+      for (const t of spots) if (!kept.some(k => Math.abs(k.x - t.x) < 34 && Math.abs(k.y - t.y) < 18)) kept.push(t);
+      for (const { d, x, y } of kept) {
         const e = tagOf(d.n), label = (d.tla || d.num || "").toString();
         seen.add(e); e.hidden = false; e.classList.toggle("own", !!d.own);
         if (e.dataset.k !== label) { e.dataset.k = label; e.textContent = label; e.style.setProperty("--tc", d.colour || "#888"); }
-        e.style.transform = `translate(${((s.x * .5 + .5) * box.clientWidth).toFixed(1)}px, ${((-s.y * .5 + .5) * box.clientHeight).toFixed(1)}px) translate(-50%, -100%)`;
+        e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       }
       for (const e of tags.values()) if (!seen.has(e)) e.hidden = true;
     } else hideTags();

@@ -1450,7 +1450,11 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
   const dt = frameMs / 1000;
   if (!g || !circuit || !trackLen.length) return;
   const lines = (S.TimingData || {}).Lines || {};
-  const over = mode === "live" && ["Finished", "Finalised", "Ends", "Inactive"].includes((S.SessionStatus || {}).Status);
+  // the session over: no cars. At the chequered flag ("Finished": the end of a race, or of Q1, Q2 or Q3) the cars still on
+  // track carry on to the line and round to the pits, so each stays on the map until it's in the pit lane (Abu Dhabi 2026:
+  // everyone vanished as Q2's clock ran out, though drivers were still on their last flying lap)
+  const status = (S.SessionStatus || {}).Status, over = mode === "live" && ["Finalised", "Inactive"].includes(status);
+  const flagged = mode === "live" && ["Finished", "Ends"].includes(status);
   const seen = new Set(), red = (S.TrackStatus || {}).Status === "5";
   const running = Object.entries(lines).filter(([, l]) => !l.Retired && !l.Stopped).sort((a, b) => (+a[1].Line || 99) - (+b[1].Line || 99)).map(([n]) => n);
   for (const [num, l] of over ? [] : Object.entries(lines)) {
@@ -1463,7 +1467,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       if (red) pf = 0.9 - 0.8 * running.indexOf(num) / Math.max(1, running.length - 1);
       else if (inPit) pf = pitProgress(num, at);
     }
-    if (inPit && pf == null) { delete pitSince[num]; continue; }
+    if (inPit && (pf == null || flagged)) { delete pitSince[num]; continue; }   // (after the flag, back in the pits: done)
     if (!inPit) delete pitSince[num];
     const target = pf != null ? null : lapFraction(num, l, at); if (pf == null && target == null) continue;
     let c = cars[num];
