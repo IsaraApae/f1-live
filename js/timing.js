@@ -285,8 +285,8 @@ function buildReplay() {   // the session as it stood at R.t, in the live feed's
   }
   const everyone = [...new Set(D.drivers.map(d => String(d.driver_number)).concat(Object.keys(D.byDriver)))];
   let order, quali = null, classified = 0;
+  const pos = {};   // a race's running order (also the Driver view's position)
   if (race) {   // the running order; before the start, the grid
-    const pos = {};
     for (const p of D.positions) { if (p.at > at) break; pos[p.n] = p.p; }
     for (const p of D.positions) if (!(p.n in pos)) pos[p.n] = p.p;
     order = everyone.sort((a, b) => (pos[a] || 99) - (pos[b] || 99));
