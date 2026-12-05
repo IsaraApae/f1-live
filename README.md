@@ -19,14 +19,14 @@ In the same style as the [Alert Watch](https://github.com/IsaraApae/alert-watch)
 </p>
 <p>
   <img src="docs/battle.jpg" width="395" alt="Lap battle: two drivers' laps head to head, light and dark">
-  <img src="docs/road.jpg" width="395" alt="Track map, Road view with a mini-map, light and dark">
+  <img src="docs/road.jpg" width="395" alt="Track map, Road view: a chase camera behind the car, light and dark">
 </p>
 <p>
   <img src="docs/live.jpg" width="395" alt="Live timing with TV sync set to a 20-second delay, light and dark">
   <img src="docs/raceflow.jpg" width="395" alt="Race flow: everyone's place lap by lap in a replay, light and dark">
 </p>
 <p>
-  <img src="docs/driver.jpg" width="395" alt="Track map, Driver view: the TV onboard camera">
+  <img src="docs/driver.jpg" width="395" alt="Track map, Driver view: the TV onboard camera, light and dark">
 </p>
 
 ## What's in it
