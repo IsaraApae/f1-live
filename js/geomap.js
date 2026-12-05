@@ -14,13 +14,13 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
-  driver: { from: [-.485, 0, .883], to: [10, 0, -.28], fov: 64 } // near eye level, with the steering wheel and halo in view
+  driver: { from: [-.11, 0, .873], to: [10, 0, -.25], fov: 64 } // near eye level, with the steering wheel and halo in view
 };
 const FOV = 36.87;   // MapLibre's own (vertical, in degrees)
 
 const ROAD = 14, PIT_ROAD = 12, GRASS = 70;   // track, pit lane and the grass along them, wide in metres, for the views up close
 const GARAGE = 11, BOX = 12;   // the garages: how deep and how wide each is (metres)
-// up close it's always a clean, bright day// up close it's always a clean, bright day (whatever the theme): pale ground, mint grass along the track, white buildings, blue sky
+// up close it's always a clean, bright day (whatever the theme): pale ground, mint grass along the track, white buildings, blue sky
 const DAY = { ground: "#e7e8eb", water: "#a9d4f1", grass: "#c4e8b4", asphalt: "#474a51", buildings: "#f3f4f6" };
 const SKY = { "sky-color": "#79b6ea", "horizon-color": "#e4f0fa", "fog-color": "#eef2f6", "sky-horizon-blend": .55, "horizon-fog-blend": .5, "fog-ground-blend": .85 };
 

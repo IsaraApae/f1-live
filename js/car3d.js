@@ -1,4 +1,4 @@
-// The ride cameras share an original Blender model. Three.js draws it in circuit metres
+// The ride cameras share the Formula F226 adapted in Blender. Three.js draws it in circuit metres
 // on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
 const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
@@ -22,7 +22,7 @@ function loadModel() {
       geometries[mesh.name] = mesh.geometry.applyMatrix4(mesh.matrixWorld);
       materials[mesh.name] = mesh.material;
     });
-    if (!["team", "spine", "carbon", "tyre", "ring"].every(part => geometries[part])) {
+    if (!["team", "carbon", "tyre", "ring", "number"].every(part => geometries[part]) || !geometries.number.getAttribute("uv")) {
       throw new Error("Missing car model parts");
     }
     return { geometries, materials };
@@ -43,7 +43,7 @@ export async function carLayer(ml) {
   fade.addColorStop(0, "#000"); fade.addColorStop(.56, "#000c"); fade.addColorStop(1, "#0000");
   ctx.fillStyle = fade; ctx.fillRect(0, 0, 64, 64);
   const shadeTexture = new T.CanvasTexture(shade);
-  const plate = new T.PlaneGeometry(.36, authored ? .198 : .24);   // the race number, on each side of the engine cover
+  const plate = authored ? null : new T.PlaneGeometry(.36, .24); // only the fallback uses flat number plates
 
   const mats = {
     carbon: new T.MeshPhysicalMaterial({ color: 0x1a1b20, roughness: .45, metalness: 0, clearcoat: .7, clearcoatRoughness: .25 }),
@@ -64,7 +64,8 @@ export async function carLayer(ml) {
     const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
     const x = cv.getContext("2d"); x.font = "italic 900 104px Inter, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = ink; x.fillText(String(num), 96, 70);
     const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
-    return new T.MeshStandardMaterial({ map: t, transparent: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
+    t.flipY = !authored;   // glTF uses the image's top-left origin
+    return new T.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
   });
 
   const scene = new T.Scene(), camera = new T.Camera(), cars = new Map();
@@ -75,20 +76,20 @@ export async function carLayer(ml) {
   function car(n, d) {
     let c = cars.get(n);
     if (!c) {
-      c = { g: new T.Group(), driver: [], key: "" };
+      c = { g: new T.Group(), driver: [], plates: [], key: "" };
       for (const [k, g] of Object.entries(merged)) {
         const m = new T.Mesh(g, mats[k]); m.userData.k = k;
         c.g.add(m); if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
+        if (k === "number") { c.plates.push(m); c.driver.push(m); }
       }
-      c.plates = [1, -1].map(s => {
+      if (plate) for (const s of [1, -1]) {
         const p = new T.Mesh(plate);
-        if (authored) p.position.set(-.832, .773, s * .179);
-        else p.position.set(-1, .52, s * .278);
+        p.position.set(-1, .52, s * .278);
         p.rotation.y = s > 0 ? 0 : Math.PI;
         c.g.add(p);
         c.driver.push(p);
-        return p;
-      });
+        c.plates.push(p);
+      }
       const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
       scene.add(c.g); cars.set(n, c);
     }
