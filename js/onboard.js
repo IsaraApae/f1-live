@@ -107,17 +107,15 @@ function textures(T, size) {
   });
   const gravel = pixels(256, 256, i => { const s = rnd(), v = .8 + (grassFine[i] - .5) * .3 + (s > .8 ? .15 : s < .2 ? -.15 : 0); return [214 * v, 196 * v, 160 * v]; });
 
-  // the concrete wall's face, 16 m by 1 m: stained concrete with a band of hoardings (made-up brands) along its top
-  const BRANDS = [["#0d2a6b", "#fff", "NORTHLINE"], ["#f2f2f2", "#d01c1c", "VELOCE"], ["#101113", "#f5c400", "APEX FUEL"], ["#c8102e", "#fff", "KESTREL"],
-                  ["#00785c", "#fff", "SOLARA"], ["#ffffff", "#111", "ORBIT"], ["#1b1b1d", "#29c5f6", "CIRCUIT ONE"], ["#f36f21", "#fff", "TANGO"]];
+  // the concrete wall's face, 16 m by 1 m: stained concrete with a band of blank hoardings along its top (plain coloured
+  // panels: no brands, real or made up)
+  const BOARDS = ["#0d2a6b", "#f2f2f2", "#101113", "#c8102e", "#00785c", "#ffffff", "#1b1b1d", "#f36f21"];
   const wallCanvas = canvas(1024, 64), wx = wallCanvas.getContext("2d");
   wx.fillStyle = "#a9a9a4"; wx.fillRect(0, 0, 1024, 64);
   for (let i = 0; i < 2000; i++) { wx.fillStyle = `rgba(${rnd() < .5 ? "40,40,38" : "230,230,225"},${rnd() * .08})`; wx.fillRect(rnd() * 1024, rnd() * 64, 2 + rnd() * 30, 1 + rnd() * 6); }
   wx.fillStyle = "rgba(30,30,28,.35)"; wx.fillRect(0, 60, 1024, 4);   // grime at the foot
   for (let k = 0; k < 4; k++) {   // four 4 m hoardings
-    const [bg, fg, word] = BRANDS[Math.floor(rnd() * BRANDS.length)];
-    wx.fillStyle = bg; wx.fillRect(k * 256 + 2, 4, 252, 30);
-    wx.fillStyle = fg; wx.font = "italic 900 22px system-ui, sans-serif"; wx.textAlign = "center"; wx.textBaseline = "middle"; wx.fillText(word, k * 256 + 128, 20);
+    wx.fillStyle = BOARDS[Math.floor(rnd() * BOARDS.length)]; wx.fillRect(k * 256 + 2, 4, 252, 30);
   }
   const wall = tex(wallCanvas);
   // TecPro-style blocks on the outside of corners: blue, white and red, 1.5 m each
