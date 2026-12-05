@@ -1,13 +1,147 @@
-// Up close (Heli, Road and Driver on the real map): each car as a 3D F1 car, drawn by three.js on the map's own canvas as a
-// MapLibre custom layer, so cars and buildings hide each other properly. There's no free F1 model whose licence fits, so the
-// car is built here, in metres from its middle (x forward, y up, z to the side), roughly a 2026 car: 5.5 m long, 1.9 m wide.
-// The bodywork is lofted through cross-sections, the wings are real wing profiles, paint and carbon reflect a soft studio
-// light, and each car shows its number and the colour of the tyres it's on. Parts of one material are merged into one shape.
+// The ride cameras share an original Blender model. Three.js draws it in circuit metres
+// on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
 const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
+const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
+let model;
+
+function loadModel() {
+  return model ||= (async () => {
+    const { GLTFLoader } = await import(GLTF);
+    const asset = new URL("../models/formula-car.glb", import.meta.url);
+    const version = new URL(import.meta.url).searchParams.get("v");
+    if (version) asset.searchParams.set("v", version);
+    const { scene } = await new GLTFLoader().loadAsync(asset.href);
+    scene.updateMatrixWorld(true);
+
+    // Blender groups the export by paint, tyre marking and cockpit visibility.
+    const geometries = {}, materials = {};
+    scene.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      geometries[mesh.name] = mesh.geometry.applyMatrix4(mesh.matrixWorld);
+      materials[mesh.name] = mesh.material;
+    });
+    if (!["team", "spine", "carbon", "tyre", "ring"].every(part => geometries[part])) {
+      throw new Error("Missing car model parts");
+    }
+    return { geometries, materials };
+  })().catch(error => {
+    model = null;
+    console.warn("Cannot load the Blender car, using the built-in model", error);
+    return null;
+  });
+}
+
 export async function carLayer(ml) {
-  const [T, { RoomEnvironment }] = await Promise.all([import(THREE), import(ROOM)]);
+  const [T, { RoomEnvironment }, authored] = await Promise.all([import(THREE), import(ROOM), loadModel()]);
+  const merged = authored?.geometries || proceduralGeometry(T);
+  const shadow = new T.CircleGeometry(1, 28).rotateX(-Math.PI / 2).scale(2.95, 1, 1.1);
+  const shade = document.createElement("canvas"); shade.width = shade.height = 64;
+  const ctx = shade.getContext("2d");
+  const fade = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  fade.addColorStop(0, "#000"); fade.addColorStop(.56, "#000c"); fade.addColorStop(1, "#0000");
+  ctx.fillStyle = fade; ctx.fillRect(0, 0, 64, 64);
+  const shadeTexture = new T.CanvasTexture(shade);
+  const plate = new T.PlaneGeometry(.36, authored ? .198 : .24);   // the race number, on each side of the engine cover
+
+  const mats = {
+    carbon: new T.MeshPhysicalMaterial({ color: 0x1a1b20, roughness: .45, metalness: 0, clearcoat: .7, clearcoatRoughness: .25 }),
+    tyre: new T.MeshStandardMaterial({ color: 0x141416, roughness: .9 }),
+    rim: new T.MeshStandardMaterial({ color: 0x2a2b30, roughness: .3, metalness: .9 }),
+    helmet: new T.MeshPhysicalMaterial({ color: 0xf4f4f7, roughness: .2, clearcoat: 1 }),
+    visor: new T.MeshStandardMaterial({ color: 0x0c0d10, roughness: .05, metalness: .9 }),
+    screen: new T.MeshBasicMaterial({ color: 0x3fd0ff }),
+    get cam() { return this.carbon; },
+    light: new T.MeshBasicMaterial({ color: 0xff2030 }),
+    ...authored?.materials,
+    shadow: new T.MeshBasicMaterial({ map: shadeTexture, transparent: true, opacity: .53, depthWrite: false })
+  };
+  const cache = {}, once = (k, f) => cache[k] ||= f();
+  const paint = c => once("p" + c, () => new T.MeshPhysicalMaterial({ color: new T.Color(c), roughness: .34, metalness: .09, clearcoat: .44, clearcoatRoughness: .25 }));
+  const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
+  const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
+    const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
+    const x = cv.getContext("2d"); x.font = "italic 900 104px Inter, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = ink; x.fillText(String(num), 96, 70);
+    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
+    return new T.MeshStandardMaterial({ map: t, transparent: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
+  });
+
+  const scene = new T.Scene(), camera = new T.Camera(), cars = new Map();
+  scene.environmentIntensity = .63;
+  camera.matrixAutoUpdate = camera.matrixWorldAutoUpdate = false;
+  scene.add(new T.HemisphereLight(0xffffff, 0x50505a, .96));
+  const sun = new T.DirectionalLight(0xffffff, 1.85); sun.position.set(-40, 90, 30); scene.add(sun);
+  function car(n, d) {
+    let c = cars.get(n);
+    if (!c) {
+      c = { g: new T.Group(), driver: [], key: "" };
+      for (const [k, g] of Object.entries(merged)) {
+        const m = new T.Mesh(g, mats[k]); m.userData.k = k;
+        c.g.add(m); if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
+      }
+      c.plates = [1, -1].map(s => {
+        const p = new T.Mesh(plate);
+        if (authored) p.position.set(-.832, .773, s * .179);
+        else p.position.set(-1, .52, s * .278);
+        p.rotation.y = s > 0 ? 0 : Math.PI;
+        c.g.add(p);
+        c.driver.push(p);
+        return p;
+      });
+      const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
+      scene.add(c.g); cars.set(n, c);
+    }
+    const key = [d.colour, d.ink, d.num, d.tyre].join();
+    if (c.key !== key) {
+      c.key = key;
+      for (const m of c.g.children) if (m.userData.k === "team" || m.userData.k === "spine") m.material = paint(d.colour); else if (m.userData.k === "ring") m.material = ring(d.tyre);
+      for (const p of c.plates) p.material = number(d.num, d.ink);
+    }
+    return c;
+  }
+
+  let renderer = null, origin = null, at0 = null, per = 1;
+  return {
+    layer: {
+      id: "cars3d", type: "custom", renderingMode: "3d",
+      onAdd(map, gl) { if (!renderer) { renderer = new T.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true }); renderer.autoClear = false;
+        renderer.toneMapping = T.ACESFilmicToneMapping;
+        renderer.debug.checkShaderErrors = false; } },   // (not asking the GPU about each shader: quicker, and no compiler notes in the console)
+      render(gl, { defaultProjectionData: { mainMatrix: matrix } }) {   // (MapLibre 5 on: the matrix comes in an object)
+        if (!origin) return;
+        renderer.resetState();
+        if (!scene.environment) scene.environment = new T.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;   // the reflections (here: MapLibre restores its state after this layer)
+        // MapLibre gives one matrix from the circuit's metres to the screen: split out where the camera is (the point that
+        // matrix sends to infinity), so shine and reflections are worked out from the real viewpoint
+        const all = new T.Matrix4().fromArray(matrix).multiply(origin), eye = new T.Vector4(0, 0, 1, 0).applyMatrix4(all.clone().invert());
+        camera.matrixWorld.makeTranslation(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+        camera.projectionMatrix.copy(all).multiply(camera.matrixWorld); camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+        renderer.render(scene, camera);
+      }
+    },
+    // where the circuit's local metres start: x east, y north (as three.js x and -z), up as y
+    origin([lng, lat]) {
+      const mc = at0 = ml.MercatorCoordinate.fromLngLat([lng, lat], 0), s = per = mc.meterInMercatorCoordinateUnits();
+      origin = new T.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new T.Vector3(s, -s, s)).multiply(new T.Matrix4().makeRotationX(Math.PI / 2));
+    },
+    // the cars to draw now, each { n, at ([lng, lat]), angle (its heading, anticlockwise from east), colour, ink (text
+    // on that colour), num, tyre (its compound's colour), own }; own: the camera rides just behind its driver's head, so the driver, airbox and spine aren't drawn
+    show(list) {
+      const on = new Set();
+      for (const d of list) {
+        const c = car(d.n, d); on.add(d.n);
+        const mc = ml.MercatorCoordinate.fromLngLat(d.at, 0);   // through MapLibre's own projection, so cars sit exactly where the camera and tags put them
+        c.g.position.set((mc.x - at0.x) / per, 0, (mc.y - at0.y) / per); c.g.rotation.y = d.angle; c.g.visible = true;
+        for (const m of c.driver) m.visible = !d.own;
+      }
+      for (const [n, c] of cars) if (!on.has(n)) c.g.visible = false;
+    }
+  };
+}
+
+// The lightweight procedural model is the fallback if the Blender asset is unavailable.
+function proceduralGeometry(T) {
   const o = new T.Object3D(), parts = {};   // parts[material]: shapes, placed
   const keep = (g, mat) => {
     if (!g.attributes.normal) g.computeVertexNormals();
@@ -107,94 +241,9 @@ export async function carLayer(ml) {
     for (const [a, b] of [[[-1.5, .45, .3], [-1.68, .42, .52]], [[-1.85, .45, .3], [-1.68, .42, .52]], [[-1.5, .22, .3], [-1.68, .3, .52]], [[-1.85, .22, .3], [-1.68, .3, .52]]])
       rod("carbon", [a[0], a[1], s * a[2]], [b[0], b[1], s * b[2]]);
   });
-  const merged = Object.fromEntries(Object.entries(parts).map(([k, list]) => {   // one shape per material: positions and normals
+  return Object.fromEntries(Object.entries(parts).map(([k, list]) => {   // one shape per material: positions and normals
     const n = list.reduce((s, g) => s + g.attributes.position.count * 3, 0), pos = new Float32Array(n), nor = new Float32Array(n);
     let i = 0; for (const g of list) { pos.set(g.attributes.position.array, i); nor.set(g.attributes.normal.array, i); i += g.attributes.position.count * 3; }
     const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(pos, 3)); g.setAttribute("normal", new T.BufferAttribute(nor, 3)); return [k, g];
   }));
-  const shadow = new T.CircleGeometry(1, 28).rotateX(-Math.PI / 2).scale(2.95, 1, 1.1);
-  const plate = new T.PlaneGeometry(.36, .24);   // the race number, on each side of the engine cover
-
-  const mats = {
-    carbon: new T.MeshPhysicalMaterial({ color: 0x1a1b20, roughness: .45, metalness: 0, clearcoat: .7, clearcoatRoughness: .25 }),
-    tyre: new T.MeshStandardMaterial({ color: 0x141416, roughness: .9 }),
-    rim: new T.MeshStandardMaterial({ color: 0x2a2b30, roughness: .3, metalness: .9 }),
-    helmet: new T.MeshPhysicalMaterial({ color: 0xf4f4f7, roughness: .2, clearcoat: 1 }),
-    visor: new T.MeshStandardMaterial({ color: 0x0c0d10, roughness: .05, metalness: .9 }),
-    screen: new T.MeshBasicMaterial({ color: 0x3fd0ff }),
-    get cam() { return this.carbon; },
-    light: new T.MeshBasicMaterial({ color: 0xff2030 }),
-    shadow: new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .42, depthWrite: false })
-  };
-  const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = c => once("p" + c, () => new T.MeshPhysicalMaterial({ color: new T.Color(c), roughness: .38, metalness: 0, clearcoat: 1, clearcoatRoughness: .08 }));
-  const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
-  const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
-    const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
-    const x = cv.getContext("2d"); x.font = "italic 900 104px Inter, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = ink; x.fillText(String(num), 96, 70);
-    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
-    return new T.MeshStandardMaterial({ map: t, transparent: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
-  });
-
-  const scene = new T.Scene(), camera = new T.Camera(), cars = new Map();
-  camera.matrixAutoUpdate = camera.matrixWorldAutoUpdate = false;
-  scene.add(new T.HemisphereLight(0xffffff, 0x50505a, 1.1));
-  const sun = new T.DirectionalLight(0xffffff, 2.2); sun.position.set(-40, 90, 30); scene.add(sun);
-  function car(n, d) {
-    let c = cars.get(n);
-    if (!c) {
-      c = { g: new T.Group(), driver: [], key: "" };
-      for (const [k, g] of Object.entries(merged)) {
-        const m = new T.Mesh(g, mats[k]); m.userData.k = k;
-        c.g.add(m); if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
-      }
-      c.plates = [1, -1].map(s => { const p = new T.Mesh(plate); p.position.set(-1, .52, s * .278); p.rotation.y = s > 0 ? 0 : Math.PI; c.g.add(p); return p; });
-      const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
-      scene.add(c.g); cars.set(n, c);
-    }
-    const key = [d.colour, d.ink, d.num, d.tyre].join();
-    if (c.key !== key) {
-      c.key = key;
-      for (const m of c.g.children) if (m.userData.k === "team" || m.userData.k === "spine") m.material = paint(d.colour); else if (m.userData.k === "ring") m.material = ring(d.tyre);
-      for (const p of c.plates) p.material = number(d.num, d.ink);
-    }
-    return c;
-  }
-
-  let renderer = null, origin = null, at0 = null, per = 1;
-  return {
-    layer: {
-      id: "cars3d", type: "custom", renderingMode: "3d",
-      onAdd(map, gl) { if (!renderer) { renderer = new T.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true }); renderer.autoClear = false;
-        renderer.debug.checkShaderErrors = false; } },   // (not asking the GPU about each shader: quicker, and no compiler notes in the console)
-      render(gl, { defaultProjectionData: { mainMatrix: matrix } }) {   // (MapLibre 5 on: the matrix comes in an object)
-        if (!origin) return;
-        renderer.resetState();
-        if (!scene.environment) scene.environment = new T.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;   // the reflections (here: MapLibre restores its state after this layer)
-        // MapLibre gives one matrix from the circuit's metres to the screen: split out where the camera is (the point that
-        // matrix sends to infinity), so shine and reflections are worked out from the real viewpoint
-        const all = new T.Matrix4().fromArray(matrix).multiply(origin), eye = new T.Vector4(0, 0, 1, 0).applyMatrix4(all.clone().invert());
-        camera.matrixWorld.makeTranslation(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w); camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
-        camera.projectionMatrix.copy(all).multiply(camera.matrixWorld); camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-        renderer.render(scene, camera);
-      }
-    },
-    // where the circuit's local metres start: x east, y north (as three.js x and -z), up as y
-    origin([lng, lat]) {
-      const mc = at0 = ml.MercatorCoordinate.fromLngLat([lng, lat], 0), s = per = mc.meterInMercatorCoordinateUnits();
-      origin = new T.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new T.Vector3(s, -s, s)).multiply(new T.Matrix4().makeRotationX(Math.PI / 2));
-    },
-    // the cars to draw now, each { n, at ([lng, lat]), angle (its heading, anticlockwise from east), colour, ink (text
-    // on that colour), num, tyre (its compound's colour), own }; own: the camera rides just behind its driver's head, so the driver, airbox and spine aren't drawn
-    show(list) {
-      const on = new Set();
-      for (const d of list) {
-        const c = car(d.n, d); on.add(d.n);
-        const mc = ml.MercatorCoordinate.fromLngLat(d.at, 0);   // through MapLibre's own projection, so cars sit exactly where the camera and tags put them
-        c.g.position.set((mc.x - at0.x) / per, 0, (mc.y - at0.y) / per); c.g.rotation.y = d.angle; c.g.visible = true;
-        for (const m of c.driver) m.visible = !d.own;
-      }
-      for (const [n, c] of cars) if (!on.has(n)) c.g.visible = false;
-    }
-  };
 }

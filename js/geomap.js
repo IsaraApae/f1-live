@@ -14,7 +14,7 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
-  driver: { from: [-.75, 0, 1.2], to: [9, 0, 0], fov: 62 }      // just behind the driver's head: your cockpit, halo and steering wheel
+  driver: { from: [-.485, 0, .883], to: [10, 0, -.28], fov: 64 } // near eye level, with the steering wheel and halo in view
 };
 const FOV = 36.87;   // MapLibre's own (vertical, in degrees)
 

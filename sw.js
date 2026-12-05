@@ -12,7 +12,7 @@ const SHELL = [
   "js/views/home.js", "js/views/live.js", "js/views/calendar.js", "js/views/weekend.js", "js/views/standings.js", "js/views/driver.js",
   "js/views/team.js", "js/views/replay.js", "js/views/battle.js", "js/views/news.js", "js/views/settings.js", "js/views/result.js", "js/race-flow.js"
 ];
-const STATIC = /\.(?:js|css|svg|png|webmanifest|woff2?)$/;
+const STATIC = /\.(?:js|css|svg|png|glb|webmanifest|woff2?)$/;
 
 self.addEventListener("install", e => {
   // each file from an address only this release asks for, so no browser can hand back yesterday's copy (Safari can ignore
