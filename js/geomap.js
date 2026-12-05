@@ -233,7 +233,7 @@ export async function createMap(el, { dark, onCar }) {
       if (c.back && m < 60) { c.mx = (at[0] - c.back[0]) * Math.cos(lat * Math.PI / 180) * M / m; c.my = (at[1] - c.back[1]) * M / m; }
       c.back = at;
     }
-    c.at = at; c.colour = d.colour; c.num = d.num; c.tyre = d.tyre;
+    c.at = at; c.team = d.team; c.season = d.season; c.colour = d.colour; c.num = d.num; c.tyre = d.tyre;
     if (d.cam !== c.cam) { c.cam = d.cam; c.e.classList.toggle("camcar", !!d.cam); }
     if (d.cam) camCar = n;
     if (riding() && !frame) { frame = 1; queueMicrotask(ride); }   // once all the cars have moved this frame
@@ -374,7 +374,7 @@ export async function createMap(el, { dark, onCar }) {
       // tags only for cars in sight: not far off, and from the road or the driver's seat not behind
       o.e.classList.toggle("away", dist > 400 || (viewNow !== "heli" && o !== c && ahead < -2));
       if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < 0 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
-      list.push({ n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1), colour: o.colour, ink: ink(o.colour), num: o.num, tyre: o.tyre,
+      list.push({ n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1), team: o.team, season: o.season, colour: o.colour, num: o.num, tyre: o.tyre,
                   own: o === c && viewNow === "driver" });   // (riding behind its driver's head: the driver isn't drawn)
     }
     if (car3) car3.show(list);

@@ -1,5 +1,8 @@
 // The ride cameras share the Formula F226 adapted in Blender. Three.js draws it in circuit metres
 // on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
+import { ink } from "./util.js";
+import { cockpitPaint } from "./cockpit-paint.js";
+
 const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
@@ -22,7 +25,7 @@ function loadModel() {
       geometries[mesh.name] = mesh.geometry.applyMatrix4(mesh.matrixWorld);
       materials[mesh.name] = mesh.material;
     });
-    if (!["team", "carbon", "tyre", "ring", "number"].every(part => geometries[part]) || !geometries.number.getAttribute("uv")) {
+    if (!["team", "carbon", "tyre", "ring", "number", "halo", "mirrors", "nose"].every(part => geometries[part]) || !geometries.number.getAttribute("uv")) {
       throw new Error("Missing car model parts");
     }
     return { geometries, materials };
@@ -58,7 +61,9 @@ export async function carLayer(ml) {
     shadow: new T.MeshBasicMaterial({ map: shadeTexture, transparent: true, opacity: .53, depthWrite: false })
   };
   const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = c => once("p" + c, () => new T.MeshPhysicalMaterial({ color: new T.Color(c), roughness: .34, metalness: .09, clearcoat: .44, clearcoatRoughness: .25 }));
+  const paint = c => once("p" + c, () => new T.MeshPhysicalMaterial({
+    color: new T.Color(c), roughness: .39, metalness: .07, specularIntensity: .42, clearcoat: .22, clearcoatRoughness: .28
+  }));
   const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
   const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
     const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
@@ -93,11 +98,17 @@ export async function carLayer(ml) {
       const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
       scene.add(c.g); cars.set(n, c);
     }
-    const key = [d.colour, d.ink, d.num, d.tyre].join();
+    const key = [d.team, d.season, d.colour, d.num, d.tyre].join();
     if (c.key !== key) {
       c.key = key;
-      for (const m of c.g.children) if (m.userData.k === "team" || m.userData.k === "spine") m.material = paint(d.colour); else if (m.userData.k === "ring") m.material = ring(d.tyre);
-      for (const p of c.plates) p.material = number(d.num, d.ink);
+      const livery = cockpitPaint(d);
+      for (const m of c.g.children) {
+        const part = m.userData.k;
+        const colour = livery[part === "spine" ? "team" : part];
+        if (colour) m.material = paint(colour);
+        if (part === "ring") m.material = ring(d.tyre);
+      }
+      for (const p of c.plates) p.material = number(d.num, ink(livery.team));
     }
     return c;
   }
@@ -126,8 +137,8 @@ export async function carLayer(ml) {
       const mc = at0 = ml.MercatorCoordinate.fromLngLat([lng, lat], 0), s = per = mc.meterInMercatorCoordinateUnits();
       origin = new T.Matrix4().makeTranslation(mc.x, mc.y, mc.z).scale(new T.Vector3(s, -s, s)).multiply(new T.Matrix4().makeRotationX(Math.PI / 2));
     },
-    // the cars to draw now, each { n, at ([lng, lat]), angle (its heading, anticlockwise from east), colour, ink (text
-    // on that colour), num, tyre (its compound's colour), own }; own: the camera rides just behind its driver's head, so the driver, airbox and spine aren't drawn
+    // Each car carries its team, season, timing colour, number and tyre compound colour.
+    // The camera rides just behind the driver's head, hiding their helmet and the parts behind it.
     show(list) {
       const on = new Set();
       for (const d of list) {
@@ -204,11 +215,11 @@ function proceduralGeometry(T) {
   put(box(.03, .1, .14), "cam", [.045, .9, 0]);                                    // airbox intake
   put(box(.1, .035, .24), "cam", [-.25, 1.055, 0]);                                // T-camera
   put(slab([[-.5, .9], [-1.9, .64], [-1.9, .9], [-.9, 1]], .012, .004), "spine");      // fin
-  put(tube([[-.08, .62, -.26], [-.04, .79, -.25], [.3, .82, -.16], [.47, .8, 0], [.3, .82, .16], [-.04, .79, .25], [-.08, .62, .26]], .03, 48), "team");   // halo
-  put(tube([[.47, .8, 0], [.63, .72, 0], [.8, .55, 0]], .034, 12), "team");
+  put(tube([[-.08, .62, -.26], [-.04, .79, -.25], [.3, .82, -.16], [.47, .8, 0], [.3, .82, .16], [-.04, .79, .25], [-.08, .62, .26]], .03, 48), "halo");
+  put(tube([[.47, .8, 0], [.63, .72, 0], [.8, .55, 0]], .034, 12), "halo");
   put(box(.05, .15, .28), "carbon", [.45, .6, 0], [0, 0, .5]);                          // steering wheel
   put(box(.012, .05, .09), "screen", [.475, .62, 0], [0, 0, .5]);                     // its display
-  both(s => { put(new T.SphereGeometry(.07, 14, 10), "team", [.56, .68, s * .5], [0, 0, 0], [.7, .6, 1.3]); rod("carbon", [.5, .6, s * .3], [.56, .66, s * .45], .012); });   // mirrors
+  both(s => { put(new T.SphereGeometry(.07, 14, 10), "mirrors", [.56, .68, s * .5], [0, 0, 0], [.7, .6, 1.3]); rod("carbon", [.5, .6, s * .3], [.56, .66, s * .45], .012); });   // mirrors
   // floor: wide under the sidepods, narrower at each end
   put(slab([[1.25, -.42], [.75, -.8], [-1.3, -.8], [-1.95, -.55], [-1.95, .55], [-1.3, .8], [.75, .8], [1.25, .42]], .03, .01), "carbon", [0, .07, 0], [across, 0, 0]);
   put(box(.55, .02, 1), "carbon", [-2.12, .19, 0], [0, 0, -.35]);                    // diffuser

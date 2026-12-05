@@ -1484,10 +1484,13 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
   if (key !== g.dataset.order) { g.dataset.order = key; [...order].reverse().forEach(([, c]) => g.appendChild(c.el)); if (follow && cars[follow]) g.appendChild(cars[follow].el); }
   if (geo && geoRef && $("mapwrap").classList.contains("geo")) {   // the real map: the same cars, in longitude and latitude
     const cam = follow && cars[follow] ? follow : order.length ? order[0][0] : null;   // Heli, Road and Driver ride with the car you follow, else the leader
+    const season = year();
     for (const [n, c] of order) {
       const d = driver(n);
       const st = list((((S.TimingAppData || {}).Lines || {})[n] || {}).Stints), tyre = (TYRES[(st[st.length - 1] || {}).Compound] || [])[1];   // the tyres it's on
-      geo.moveCar(n, toGeo(c.x, c.y), { colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n, z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre });
+      geo.moveCar(n, toGeo(c.x, c.y), {
+        team: d.TeamName, season, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n, z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre
+      });
       geo.setLook(n, c.look || "");
     }
     for (const n of geo.cars()) if (!cars[n]) geo.dropCar(n);
