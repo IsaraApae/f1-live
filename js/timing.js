@@ -345,12 +345,13 @@ function buildReplay() {   // the session as it stood at R.t, in the live feed's
       const prev = i ? rankT(order[i - 1]) : Infinity, sameGroup = !quali || quali.out[n] === quali.out[order[i - 1]];
       gap = i && (!quali || !quali.out[n]) ? "+" + (pb - lead).toFixed(3) : ""; intv = i && isFinite(prev) && sameGroup ? "+" + (pb - prev).toFixed(3) : "";
     }
-    const curLap = cur ? cur.n : fin.length;
+    const curLap = cur?.n ?? last?.n ?? 0;
     const stints = D.stints.filter(x => String(x.driver_number) === n && x.lap_start <= Math.max(1, curLap)).sort((a, b) => a.stint_number - b.stint_number)
-      .map(x => ({ Compound: x.compound, StartLaps: x.tyre_age_at_start || 0, New: String(!x.tyre_age_at_start),
+      .map(x => ({ Compound: x.compound, StartLaps: x.tyre_age_at_start, New: String(!x.tyre_age_at_start),
                    TotalLaps: Math.max(0, Math.min(curLap, x.lap_end || curLap) - x.lap_start + 1) + (x.tyre_age_at_start || 0) }));
     lines[n] = {
       Line: i + 1, Position: String(i + 1), ShowPosition: true, RacingNumber: n, NumberOfLaps: fin.length,
+      _driverLap: curLap, _driverPosition: race ? pos[n] : (isFinite(pb) || quali?.prev[n] != null ? i + 1 : null),
       GapToLeader: race ? gap : undefined, IntervalToPositionAhead: race ? { Value: intv } : undefined,
       TimeDiffToFastest: race ? undefined : gap, TimeDiffToPositionAhead: race ? undefined : intv,
       LastLapTime: last && last.dur ? { Value: lapText(last.dur), PersonalFastest: last.dur <= pb, OverallFastest: last.dur <= bestLap } : {},
@@ -1403,7 +1404,35 @@ export function lapFraction(num, l, t = now()) {
   return live.place(num, t, frameMs);
 }
 const cars = {};   // one drawn tag per car, moved smoothly every frame
-function resetCars() { for (const k in cars) delete cars[k]; const g = $("cars"); if (g) g.innerHTML = ""; }
+function resetCars() {
+  for (const k in cars) delete cars[k];
+  const g = $("cars"); if (g) g.innerHTML = "";
+  show("driverCameraInfo", false);
+}
+
+function renderDriverCamera(n, d, line, stint) {
+  const box = $("driverCameraInfo"), replay = mode === "replay";
+  const position = replay ? line._driverPosition : line.ShowPosition !== false && line.Position;
+  let lap = line._driverLap;
+  if (!replay && line.NumberOfLaps != null && line.NumberOfLaps !== "") {
+    lap = Math.min(+line.NumberOfLaps + 1, +S.LapCount?.TotalLaps || Infinity);
+  }
+  if (replay && !lap) stint = null;   // the first set in the archive may still be in the future
+  const name = [d.FirstName, d.LastName].filter(Boolean).join(" ") || d.FullName || d.Tla || `Car ${n}`;
+  const compound = String(stint?.Compound || "").toUpperCase();
+  const age = replay && stint?.StartLaps == null ? null : stint?.TotalLaps;
+  const key = [n, name, d.TeamColour, position, lap, compound, age].join("|");
+  if (box.hidden) box.hidden = false;
+  if (key === box._key) return;
+  box._key = key;
+  box.style.setProperty("--tc", colour(d));
+  const tyre = Object.hasOwn(TYRES, compound)
+    ? `${compoundIcon(compound)} ${esc(compound[0] + compound.slice(1).toLowerCase())}` : "Tyre –";
+  const ageText = age != null && age !== "" && Number.isInteger(+age) && +age >= 0 ? `${+age} ${+age === 1 ? "lap" : "laps"}` : "– laps";
+  box.innerHTML = `<small>Onboard #${esc(n)}</small><strong>${esc(name)}</strong>
+    <span aria-label="Position ${+position > 0 ? +position : 'unknown'}">P${+position > 0 ? +position : '–'}</span> · Lap ${lap > 0 ? lap : '–'}
+    <div class="camera-tyres" title="Compound and laps on this set">${tyre} · ${ageText}</div>`;
+}
 let lastFrame = 0, lastLiveFrame = 0, rafId = 0;
 const SVGNS = "http://www.w3.org/2000/svg";
 const pitSince = {};   // live: when each car was first seen in the pit lane
@@ -1495,7 +1524,8 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
     for (const [n, c] of order) {
       const d = driver(n);
       const st = list((((S.TimingAppData || {}).Lines || {})[n] || {}).Stints);
-      const [compound, tyre] = TYRES[st.at(-1)?.Compound] || [];
+      const stint = st.at(-1), [compound, tyre] = TYRES[stint?.Compound] || [];
+      if (n === cam && viewNow() === "driver") renderDriverCamera(n, d, lines[n], stint);
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
         z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
@@ -1606,6 +1636,7 @@ function markup(replay) {
           <span class="seg" id="mapView" role="group" aria-label="Map view"><button type="button" data-v="3d">3D</button><button type="button" data-v="top">Top</button><button type="button" data-v="classic">Classic</button><button type="button" data-v="heli">Heli</button><button type="button" data-v="road">Road</button><button type="button" data-v="driver">Driver</button></span></span>`,
         `<div class="mapwrap" id="mapwrap"><svg id="map" viewBox="0 0 400 300" role="img" aria-label="Circuit map with each car's position"></svg>
           <div class="gmap" id="gmap" role="img" aria-label="The circuit on a map of its surroundings, with each car's position"></div>
+          <div class="driver-camera-info" id="driverCameraInfo" role="group" aria-label="Onboard driver" hidden></div>
           <div class="legend" id="mapLegend" hidden><span><i style="background:#facc15"></i>Yellow flag (flashing)</span></div></div>`)}
       ${panel("p-bests", "track", `<span id="sectorHeading">Fastest sectors</span>
         <select id="sectorDriver" class="pick" aria-label="Driver for sector times" disabled><option value="">All drivers</option></select>`,
