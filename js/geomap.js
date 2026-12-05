@@ -14,7 +14,7 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
-  driver: { from: [-.11, 0, .873], to: [10, 0, -.25], fov: 64 } // near eye level, with the steering wheel and halo in view
+  driver: { from: [.10, 0, .785], to: [10, 0, .19], fov: 68 } // seated eye level
 };
 const FOV = 36.87;   // MapLibre's own (vertical, in degrees)
 
@@ -233,7 +233,8 @@ export async function createMap(el, { dark, onCar }) {
       if (c.back && m < 60) { c.mx = (at[0] - c.back[0]) * Math.cos(lat * Math.PI / 180) * M / m; c.my = (at[1] - c.back[1]) * M / m; }
       c.back = at;
     }
-    c.at = at; c.team = d.team; c.season = d.season; c.colour = d.colour; c.num = d.num; c.tyre = d.tyre;
+    c.at = at;
+    c.data = d;
     if (d.cam !== c.cam) { c.cam = d.cam; c.e.classList.toggle("camcar", !!d.cam); }
     if (d.cam) camCar = n;
     if (riding() && !frame) { frame = 1; queueMicrotask(ride); }   // once all the cars have moved this frame
@@ -358,7 +359,7 @@ export async function createMap(el, { dark, onCar }) {
       if (!d) { d = document.createElementNS("http://www.w3.org/2000/svg", "circle"); mini.g.appendChild(d); mini.dots.set(n, d); }
       const [x, y] = mini.fit(turn(toM(o.at)));
       d.setAttribute("cx", x.toFixed(1)); d.setAttribute("cy", y.toFixed(1)); d.setAttribute("r", o === c ? 4.5 : 3);
-      d.setAttribute("fill", o.colour); d.classList.toggle("mm-me", o === c);
+      d.setAttribute("fill", o.data.colour); d.classList.toggle("mm-me", o === c);
       if (o === c) mini.g.appendChild(d);   // on top
     }
     for (const [n, d] of mini.dots) if (!cars.has(n)) { d.remove(); mini.dots.delete(n); }
@@ -374,7 +375,7 @@ export async function createMap(el, { dark, onCar }) {
       // tags only for cars in sight: not far off, and from the road or the driver's seat not behind
       o.e.classList.toggle("away", dist > 400 || (viewNow !== "heli" && o !== c && ahead < -2));
       if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < 0 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
-      list.push({ n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1), team: o.team, season: o.season, colour: o.colour, num: o.num, tyre: o.tyre,
+      list.push({ ...o.data, n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1),
                   own: o === c && viewNow === "driver" });   // (riding behind its driver's head: the driver isn't drawn)
     }
     if (car3) car3.show(list);

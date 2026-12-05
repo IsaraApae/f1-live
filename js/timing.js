@@ -1485,11 +1485,15 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
   if (geo && geoRef && $("mapwrap").classList.contains("geo")) {   // the real map: the same cars, in longitude and latitude
     const cam = follow && cars[follow] ? follow : order.length ? order[0][0] : null;   // Heli, Road and Driver ride with the car you follow, else the leader
     const season = year();
+    const meeting = S.SessionInfo?.Meeting?.Name;
+    const lap = S.LapCount?.CurrentLap;
     for (const [n, c] of order) {
       const d = driver(n);
-      const st = list((((S.TimingAppData || {}).Lines || {})[n] || {}).Stints), tyre = (TYRES[(st[st.length - 1] || {}).Compound] || [])[1];   // the tyres it's on
+      const st = list((((S.TimingAppData || {}).Lines || {})[n] || {}).Stints);
+      const [compound, tyre] = TYRES[st.at(-1)?.Compound] || [];
       geo.moveCar(n, toGeo(c.x, c.y), {
-        team: d.TeamName, season, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n, z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre
+        team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
+        z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap
       });
       geo.setLook(n, c.look || "");
     }

@@ -7,6 +7,16 @@ const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
 const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
+const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
+
+// Paint masks in model metres. The long axis points towards the nose and width is measured from its centreline.
+const COCKPIT_TRIM = {
+  shoulders: "smoothstep(.19, .25, side) * smoothstep(-1.1, -.65, x) * (1.0 - smoothstep(1.23, 1.50, x))",
+  stripe: "(1.0 - smoothstep(.007, .014, abs(side - mix(.21, .112, smoothstep(.6, 2.55, x))))) * smoothstep(.24, .53, x) * (1.0 - smoothstep(2.45, 2.63, x)) * smoothstep(.40, .47, y)",
+  collar: "(1.0 - smoothstep(.034, .068, abs(side - .21))) * smoothstep(-.30, -.21, x) * (1.0 - smoothstep(.49, .62, x)) * smoothstep(.54, .60, y)",
+  sidepods: "(1.0 - smoothstep(.045, .090, abs(side - .49))) * smoothstep(-.53, -.41, x) * (1.0 - smoothstep(.53, .70, x)) * smoothstep(.41, .49, y)",
+  split: "1.0 - smoothstep(-.004, .004, modelPoint.z)"
+};
 let model;
 
 function loadModel() {
@@ -47,6 +57,7 @@ export async function carLayer(ml) {
   ctx.fillStyle = fade; ctx.fillRect(0, 0, 64, 64);
   const shadeTexture = new T.CanvasTexture(shade);
   const plate = authored ? null : new T.PlaneGeometry(.36, .24); // only the fallback uses flat number plates
+  const lcd = authored && merged.wheelCarbon && merged.screen?.hasAttribute("uv") ? driverDisplay(T) : null;
 
   const mats = {
     carbon: new T.MeshPhysicalMaterial({ color: 0x1a1b20, roughness: .45, metalness: 0, clearcoat: .7, clearcoatRoughness: .25 }),
@@ -61,9 +72,28 @@ export async function carLayer(ml) {
     shadow: new T.MeshBasicMaterial({ map: shadeTexture, transparent: true, opacity: .53, depthWrite: false })
   };
   const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = c => once("p" + c, () => new T.MeshPhysicalMaterial({
-    color: new T.Color(c), roughness: .39, metalness: .07, specularIntensity: .42, clearcoat: .22, clearcoatRoughness: .28
-  }));
+  const paint = (colour, [trim, accent] = [], chrome = false) => once(`paint:${colour}:${trim}:${accent}:${chrome}`, () => {
+    const mat = new T.MeshPhysicalMaterial({
+      color: new T.Color(colour), roughness: chrome ? .24 : .39, metalness: chrome ? .55 : .07,
+      specularIntensity: .42, clearcoat: .22, clearcoatRoughness: .28
+    });
+    if (trim) {
+      const point = "varying vec3 modelPoint;";
+      mat.customProgramCacheKey = () => trim;
+      mat.onBeforeCompile = shader => {
+        shader.uniforms.trimColour = { value: new T.Color(accent) };
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>\n" + point)
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nmodelPoint = position;");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>\n" + point + "\nuniform vec3 trimColour;")
+          .replace("#include <color_fragment>", `#include <color_fragment>
+            float x = modelPoint.x, y = modelPoint.y, side = abs(modelPoint.z);
+            diffuseColor.rgb = mix(diffuseColor.rgb, trimColour, ${COCKPIT_TRIM[trim]});`);
+      };
+    }
+    return mat;
+  });
   const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
   const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
     const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
@@ -81,11 +111,13 @@ export async function carLayer(ml) {
   function car(n, d) {
     let c = cars.get(n);
     if (!c) {
-      c = { g: new T.Group(), driver: [], plates: [], key: "" };
+      c = { g: new T.Group(), driver: [], detail: [], plates: [], key: "" };
       for (const [k, g] of Object.entries(merged)) {
         const m = new T.Mesh(g, mats[k]); m.userData.k = k;
         c.g.add(m); if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
         if (k === "number") { c.plates.push(m); c.driver.push(m); }
+        if (WHEEL_DETAIL.has(k)) c.detail.push(m);
+        if (k === "screen") c.screen = m;
       }
       if (plate) for (const s of [1, -1]) {
         const p = new T.Mesh(plate);
@@ -98,14 +130,14 @@ export async function carLayer(ml) {
       const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
       scene.add(c.g); cars.set(n, c);
     }
-    const key = [d.team, d.season, d.colour, d.num, d.tyre].join();
+    const key = [d.team, d.season, d.meeting, d.colour, d.num, d.tyre].join();
     if (c.key !== key) {
       c.key = key;
       const livery = cockpitPaint(d);
       for (const m of c.g.children) {
         const part = m.userData.k;
         const colour = livery[part === "spine" ? "team" : part];
-        if (colour) m.material = paint(colour);
+        if (colour) m.material = paint(colour, part === "team" && authored ? livery.trim : undefined, livery.chrome);
         if (part === "ring") m.material = ring(d.tyre);
       }
       for (const p of c.plates) p.material = number(d.num, ink(livery.team));
@@ -146,10 +178,54 @@ export async function carLayer(ml) {
         const mc = ml.MercatorCoordinate.fromLngLat(d.at, 0);   // through MapLibre's own projection, so cars sit exactly where the camera and tags put them
         c.g.position.set((mc.x - at0.x) / per, 0, (mc.y - at0.y) / per); c.g.rotation.y = d.angle; c.g.visible = true;
         for (const m of c.driver) m.visible = !d.own;
+        for (const m of c.detail) m.visible = d.own;
+        if (c.screen && lcd) {
+          if (d.own) lcd.update(d);
+          c.screen.material = d.own ? lcd.material : mats.screen;
+        }
       }
       for (const [n, c] of cars) if (!on.has(n)) c.g.visible = false;
     }
   };
+}
+
+// The display uses the session lap and the selected driver's stint, which are already in the tracker.
+function driverDisplay(T) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 144;
+  const ctx = canvas.getContext("2d");
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.flipY = false;   // glTF's top-left UV origin
+  const material = new T.MeshBasicMaterial({ map: texture, toneMapped: false });
+  let previous = "";
+  return { material, update({ tla, num, lap, tyre, compound }) {
+    const key = [tla, num, lap, tyre, compound].join();
+    if (key === previous) return;
+    previous = key;
+    ctx.fillStyle = "#081018";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#233544";
+    ctx.fillRect(0, 39, 256, 2);
+    ctx.font = "700 24px system-ui";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#bccbd9";
+    ctx.fillText((tla || num || "").toString().slice(0, 4), 15, 22);
+    ctx.textAlign = "right";
+    ctx.fillStyle = tyre || "#738597";
+    ctx.fillText(compound || "–", 239, 22);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#8aa6ba";
+    ctx.font = "700 21px system-ui";
+    ctx.fillText("LAP", 20, 95);
+    ctx.fillStyle = "#eaf4fb";
+    ctx.font = "800 65px system-ui";
+    ctx.textAlign = "right";
+    ctx.fillText(lap || "–", 236, 96);
+    ctx.textAlign = "left";
+    texture.needsUpdate = true;
+  } };
 }
 
 // The lightweight procedural model is the fallback if the Blender asset is unavailable.
