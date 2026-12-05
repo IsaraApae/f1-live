@@ -67,6 +67,7 @@ export function liveTracker() {
 
   return {
     mark, place,
+    lastMark(num) { return cars[num] ? cars[num].at : -Infinity; },   // when the car last passed a mark (stopped cars stop passing them)
     jump(num) { if (cars[num]) cars[num].shown = null; },   // the next place goes straight to where the marks say
     clear() { for (const k in cars) delete cars[k]; ends.length = seen.length = 0; },
     ends

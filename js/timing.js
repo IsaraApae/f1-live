@@ -1468,6 +1468,9 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       else if (inPit) pf = pitProgress(num, at);
     }
     if (inPit && (pf == null || flagged)) { delete pitSince[num]; continue; }   // (after the flag, back in the pits: done)
+    // after the flag a car with no timing mark for 40 s has stopped (in its garage, or parked): it leaves the map too (the
+    // feed doesn't always say a car is in the pits after the flag, and the last mark would leave it standing on the track)
+    if (flagged && !inPit && at - live.lastMark(num) > 40000) continue;
     if (!inPit) delete pitSince[num];
     const target = pf != null ? null : lapFraction(num, l, at); if (pf == null && target == null) continue;
     let c = cars[num];
