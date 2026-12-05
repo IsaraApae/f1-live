@@ -14,9 +14,42 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
-  driver: { from: [.10, 0, .785], to: [10, 0, .19], fov: 68 } // seated eye level
+  driver: { from: [-.01, 0, .813], to: [10, 0, -.14], fov: 78 } // wider seated view
 };
 const FOV = 36.87;   // MapLibre's own (vertical, in degrees)
+
+// Approximate steering from the bend in the driven line. Points are in metres east and north.
+export function steeringProfile(points, closed, span) {
+  if (points.length < 3) return [];
+  const path = closed ? [...points, points[0]] : points;
+  const distances = [0];
+  for (let i = 1; i < path.length; i++) {
+    distances.push(distances[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+  }
+  const length = distances.at(-1);
+  if (!length) return [];
+  function at(s) {
+    s = closed ? ((s % length) + length) % length : Math.max(0, Math.min(length, s));
+    let lo = 0, hi = path.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (distances[mid] <= s) lo = mid; else hi = mid;
+    }
+    const [x, y] = path[lo], [nx, ny] = path[hi], t = (s - distances[lo]) / (distances[hi] - distances[lo] || 1);
+    return [x + (nx - x) * t, y + (ny - y) * t];
+  }
+  return points.map(([x, y], i) => {
+    const s = distances[i], window = closed ? span : Math.min(span, s, length - s);
+    if (window < 1) return 0;
+    const [px, py] = at(s - window), [nx, ny] = at(s + window);
+    const ax = x - px, ay = y - py, bx = nx - x, by = ny - y;
+    const bend = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    // Wheelbase and steering ratio convert the path's curvature into a plausible wheel angle.
+    // Positive rotation at the wheel is clockwise, so a left turn in map coordinates is negative.
+    const angle = -Math.atan(3.4 * bend / window) * 10;
+    return Math.max(-1.8, Math.min(1.8, angle));
+  });
+}
 
 const ROAD = 14, PIT_ROAD = 12, GRASS = 70;   // track, pit lane and the grass along them, wide in metres, for the views up close
 const GARAGE = 11, BOX = 12;   // the garages: how deep and how wide each is (metres)
@@ -251,7 +284,7 @@ export async function createMap(el, { dark, onCar }) {
     const x0 = pts[0][0], y0 = pts[0][1], k = Math.cos(y0 * Math.PI / 180), n = pts.length;
     const P = pts.map(p => [(p[0] - x0) * M * k, (p[1] - y0) * M]);
     const T = P.map((p, i) => { const a = P[(i - 2 + n) % n], b = P[(i + 2) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; });
-    tm = { x0, y0, k, P, T };
+    tm = { x0, y0, k, P, T, steering: steeringProfile(P, true, 18) };
     if (car3) car3.origin([x0, y0]);
     pitLane();
     // kerbs where the track turns tighter than a 125 m radius, a little past each end
@@ -272,7 +305,7 @@ export async function createMap(el, { dark, onCar }) {
   // the pit lane up close, from the path a car drove through it: smoothed into the lane's middle, only the part away from the
   // track; white edges and the line between the fast and working lanes; the pit wall and its fence on the track's side, and a row
   // of garages (back wall, a divider every BOX metres, a roof) on the other
-  let pitPts = [];
+  let pitPts = [], pitSteering = [];
   const fromM = ([x, y]) => [tm.x0 + x / (M * tm.k), tm.y0 + y / M];
   function pitLane() {
     laneLine = null; set("pitlane", fc([])); set("pitbuild", fc([]));
@@ -375,8 +408,14 @@ export async function createMap(el, { dark, onCar }) {
       // tags only for cars in sight: not far off, and from the road or the driver's seat not behind
       o.e.classList.toggle("away", dist > 400 || (viewNow !== "heli" && o !== c && ahead < -2));
       if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < 0 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
-      list.push({ ...o.data, n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1),
-                  own: o === c && viewNow === "driver" });   // (riding behind its driver's head: the driver isn't drawn)
+      const own = o === c && viewNow === "driver";   // (riding behind its driver's head: the driver isn't drawn)
+      let steer = 0;
+      if (own && o.data.pathIndex != null) {
+        const angles = o.data.pitting ? pitSteering : tm?.steering;
+        const i = o.data.pathIndex, from = angles?.[i - 1] ?? 0, to = angles?.[i] ?? 0;
+        steer = from + (to - from) * o.data.pathMix;
+      }
+      list.push({ ...o.data, n: o.e, at: o.at, angle: Math.atan2(o.hy || 0, o.hx || 1), own, steer });
     }
     if (car3) car3.show(list);
     drawMini(c);
@@ -448,7 +487,12 @@ export async function createMap(el, { dark, onCar }) {
       bounds = nb; bearing = rotation || 0;
       if (moved) camera(false);
     },
-    setPit(pts) { pitPts = pts || []; set("pit", fc(pitPts.length > 1 ? [line(pitPts)] : [])); pitLane(); },
+    setPit(pts) {
+      pitPts = pts || [];
+      pitSteering = tm ? steeringProfile(pitPts.map(toM), false, 8) : [];
+      set("pit", fc(pitPts.length > 1 ? [line(pitPts)] : []));
+      pitLane();
+    },
     setFlags(list) { set("flags", fc(list.map(f => line(f.pts, { k: f.k })))); if (!list.length && map.getLayer("flags")) map.setPaintProperty("flags", "line-opacity", 0.9); },
     setBattles(pairs) { set("bats", fc(pairs.map(p => line(p)))); },
     moveCar, dropCar, setLook,

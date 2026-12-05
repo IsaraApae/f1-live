@@ -1202,6 +1202,7 @@ async function loadCircuit() {
   if (circuit) try { pitLane = await pitLaneFrom(key, sk); if (key === circuitKey && mode !== "off") drawPit(); } catch (e) {}
 }
 let pitLane = null;   // the pit lane as a car drove it: raw x/y and how far through (in time) each point is
+const PIT_LINE_STEP = 1.5; // spacing in map units
 const isoAt = t => new Date(t).toISOString();
 async function trackSession(key) {   // replay: this session; live: the latest finished session at this circuit (this weekend's, else last year's)
   if (mode === "replay" && R.data) return R.data.sess.session_key;
@@ -1269,7 +1270,7 @@ function drawPit() {   // the pit lane: drawn alongside the stretch of track it 
     const v = cum[i] > cum[i - 1] ? (dist - cum[i - 1]) / (cum[i] - cum[i - 1]) : 0;
     return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * v, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * v];
   };
-  const P = []; for (let dist = 0; dist < total; dist += 1.5) P.push(along(dist)); P.push(along(total));
+  const P = []; for (let dist = 0; dist < total; dist += PIT_LINE_STEP) P.push(along(dist)); P.push(along(total));
   // how far along the lane the recorded car was at each moment (so pitting cars slow down and stop where it did)
   const rc = [0]; for (let i = 1; i < real.length; i++) rc.push(rc[i - 1] + Math.hypot(real[i][0] - real[i - 1][0], real[i][1] - real[i - 1][1]));
   pitLane.df = rc.map(c => c / (rc[rc.length - 1] || 1)); pitLane.along = along; pitLane.total = total; pitLane.even = P; pitLane.screen = P;
@@ -1281,7 +1282,10 @@ function pitPointAt(f) {   // a fraction of the time through the pit lane -> how
   const L = pitLane.tf, D = pitLane.df; f = Math.max(0, Math.min(1, f));
   let i = 1; while (i < L.length - 1 && L[i] < f) i++;
   const u = L[i] > L[i - 1] ? (f - L[i - 1]) / (L[i] - L[i - 1]) : 0;
-  return pitLane.along((D[i - 1] + (D[i] - D[i - 1]) * u) * pitLane.total);
+  const dist = (D[i - 1] + (D[i] - D[i - 1]) * u) * pitLane.total;
+  const index = Math.min(pitLane.screen.length - 1, Math.floor(dist / PIT_LINE_STEP) + 1);
+  const start = (index - 1) * PIT_LINE_STEP, end = Math.min(index * PIT_LINE_STEP, pitLane.total);
+  return [...pitLane.along(dist), index, (dist - start) / (end - start || 1)];
 }
 export function rotate(x, y, deg) { const a = deg * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; }
 export const pathOf = pts => "M" + pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join("L");
@@ -1374,7 +1378,7 @@ export function pointAt(f) {   // a fraction of the lap -> a point on the outlin
   let lo = 1, hi = trackLen.length - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (trackLen[m] < f) lo = m + 1; else hi = m; }
   const i = lo, a = trackLen[i - 1], b = trackLen[i], u = b > a ? (f - a) / (b - a) : 0, p = circuit.screen[i - 1], q = circuit.screen[i];
-  return [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, i];
+  return [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, i, u];
 }
 let frameMs = 16;   // live: how long since the last frame, for the live tracker
 export function lapFraction(num, l, t = now()) {
@@ -1444,18 +1448,19 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       g.appendChild(el); c = cars[num] = { el, f: target || 0, w: nw + tw, lead: el.firstChild, dot: el.children[1], tag: el.children[2] };
     }
     if (pf != null) {   // in the pit lane: glide there, then follow the lane
-      const [px, py] = pitPointAt(pf);
+      const [px, py, i, u] = pitPointAt(pf);
       if (c.x == null || !c.inPit) { c.x = c.x == null ? px : c.x; c.y = c.y == null ? py : c.y; }
       const far = Math.hypot(px - c.x, py - c.y), k = c.inPit || far < 6 ? 1 : Math.min(1, dt * 3);   // glide only if it was somewhere else (a red flag)
       c.x += (px - c.x) * k; c.y += (py - c.y) * k;
       if (Math.hypot(px - c.x, py - c.y) < 0.5) c.inPit = true;
+      c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true;
     } else {
       if (c.inPit && mode !== "replay") live.jump(num);   // live: just out of the pits, straight to where the marks say
       c.inPit = false;
       // replay: exactly where its lap timing puts it. Live: where the live tracker has it (it never jumps or goes backwards)
       if (!(red && mode === "replay" && !(pitLane && pitLane.screen))) c.f = target;
-      const [x, y] = pointAt(c.f);
-      c.x = x; c.y = y;
+      const [x, y, i, u] = pointAt(c.f);
+      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = false;
     }
     c.line = +l.Line || 99; seen.add(num);
   }
@@ -1493,7 +1498,8 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       const [compound, tyre] = TYRES[st.at(-1)?.Compound] || [];
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
-        z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap
+        z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
+        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting
       });
       geo.setLook(n, c.look || "");
     }

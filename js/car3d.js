@@ -8,6 +8,7 @@ const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environmen
 
 const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
 const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
+const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
 
 // Paint masks in model metres. The long axis points towards the nose and width is measured from its centreline.
 const COCKPIT_TRIM = {
@@ -38,7 +39,12 @@ function loadModel() {
     if (!["team", "carbon", "tyre", "ring", "number", "halo", "mirrors", "nose"].every(part => geometries[part]) || !geometries.number.getAttribute("uv")) {
       throw new Error("Missing car model parts");
     }
-    return { geometries, materials };
+    const marker = scene.getObjectByName("steeringPivot");
+    const steering = marker && {
+      centre: marker.getWorldPosition(marker.position.clone()),
+      axis: marker.position.clone().set(1, 0, 0).applyQuaternion(marker.getWorldQuaternion(marker.quaternion.clone()))
+    };
+    return { geometries, materials, steering };
   })().catch(error => {
     model = null;
     console.warn("Cannot load the Blender car, using the built-in model", error);
@@ -49,6 +55,10 @@ function loadModel() {
 export async function carLayer(ml) {
   const [T, { RoomEnvironment }, authored] = await Promise.all([import(THREE), import(ROOM), loadModel()]);
   const merged = authored?.geometries || proceduralGeometry(T);
+  const steering = authored ? authored.steering : {
+    centre: new T.Vector3(.45, .60, 0),
+    axis: new T.Vector3(Math.cos(.5), Math.sin(.5), 0)
+  };
   const shadow = new T.CircleGeometry(1, 28).rotateX(-Math.PI / 2).scale(2.95, 1, 1.1);
   const shade = document.createElement("canvas"); shade.width = shade.height = 64;
   const ctx = shade.getContext("2d");
@@ -66,6 +76,7 @@ export async function carLayer(ml) {
     helmet: new T.MeshPhysicalMaterial({ color: 0xf4f4f7, roughness: .2, clearcoat: 1 }),
     visor: new T.MeshStandardMaterial({ color: 0x0c0d10, roughness: .05, metalness: .9 }),
     screen: new T.MeshBasicMaterial({ color: 0x3fd0ff }),
+    get wheelCarbon() { return this.carbon; },
     get cam() { return this.carbon; },
     light: new T.MeshBasicMaterial({ color: 0xff2030 }),
     ...authored?.materials,
@@ -112,9 +123,18 @@ export async function carLayer(ml) {
     let c = cars.get(n);
     if (!c) {
       c = { g: new T.Group(), driver: [], detail: [], plates: [], key: "" };
+      if (steering) {
+        c.wheel = new T.Group();
+        c.wheel.position.copy(steering.centre);
+        c.g.add(c.wheel);
+      }
       for (const [k, g] of Object.entries(merged)) {
         const m = new T.Mesh(g, mats[k]); m.userData.k = k;
-        c.g.add(m); if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
+        if (c.wheel && WHEEL_PARTS.has(k)) {
+          m.position.copy(steering.centre).negate();
+          c.wheel.add(m);
+        } else c.g.add(m);
+        if (["helmet", "visor", "spine", "cam"].includes(k)) c.driver.push(m);   // (what's behind the camera riding with it)
         if (k === "number") { c.plates.push(m); c.driver.push(m); }
         if (WHEEL_DETAIL.has(k)) c.detail.push(m);
         if (k === "screen") c.screen = m;
@@ -177,6 +197,7 @@ export async function carLayer(ml) {
         const c = car(d.n, d); on.add(d.n);
         const mc = ml.MercatorCoordinate.fromLngLat(d.at, 0);   // through MapLibre's own projection, so cars sit exactly where the camera and tags put them
         c.g.position.set((mc.x - at0.x) / per, 0, (mc.y - at0.y) / per); c.g.rotation.y = d.angle; c.g.visible = true;
+        if (c.wheel) c.wheel.quaternion.setFromAxisAngle(steering.axis, d.steer || 0);
         for (const m of c.driver) m.visible = !d.own;
         for (const m of c.detail) m.visible = d.own;
         if (c.screen && lcd) {
@@ -293,8 +314,8 @@ function proceduralGeometry(T) {
   put(slab([[-.5, .9], [-1.9, .64], [-1.9, .9], [-.9, 1]], .012, .004), "spine");      // fin
   put(tube([[-.08, .62, -.26], [-.04, .79, -.25], [.3, .82, -.16], [.47, .8, 0], [.3, .82, .16], [-.04, .79, .25], [-.08, .62, .26]], .03, 48), "halo");
   put(tube([[.47, .8, 0], [.63, .72, 0], [.8, .55, 0]], .034, 12), "halo");
-  put(box(.05, .15, .28), "carbon", [.45, .6, 0], [0, 0, .5]);                          // steering wheel
-  put(box(.012, .05, .09), "screen", [.475, .62, 0], [0, 0, .5]);                     // its display
+  put(box(.05, .15, .28), "wheelCarbon", [.45, .6, 0], [0, 0, .5]);                     // steering wheel
+  put(box(.012, .05, .09), "screen", [.416, .62, 0], [0, 0, .5]);                     // its display
   both(s => { put(new T.SphereGeometry(.07, 14, 10), "mirrors", [.56, .68, s * .5], [0, 0, 0], [.7, .6, 1.3]); rod("carbon", [.5, .6, s * .3], [.56, .66, s * .45], .012); });   // mirrors
   // floor: wide under the sidepods, narrower at each end
   put(slab([[1.25, -.42], [.75, -.8], [-1.3, -.8], [-1.95, -.55], [-1.95, .55], [-1.3, .8], [.75, .8], [1.25, .42]], .03, .01), "carbon", [0, .07, 0], [across, 0, 0]);
