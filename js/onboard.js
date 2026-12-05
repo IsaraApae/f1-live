@@ -6,7 +6,9 @@
 // on the cockpit, which moves with the lens), bloom, a lens's fall-off, fringing and grain.
 // The car is the same Blender model, split so its body rolls and pitches on its suspension while the wheels stay on the
 // road and the front ones steer. Everything is generated here: nothing more to download than three.js and the model.
-// If anything here can't load, js/geomap.js keeps drawing the Driver view on the map as before.
+// The Road and Heli views use it too (rig.chase): the same world from a camera behind or above the car, which is drawn whole,
+// stays sharp (only the world beyond it smears) and has a tag over every car in sight, as the map's tags were.
+// If anything here can't load, js/geomap.js keeps drawing these views on the map as before.
 import { ink } from "./util.js";
 import { cockpitPaint } from "./cockpit-paint.js";
 import { loadModel, COCKPIT_TRIM, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
@@ -574,6 +576,9 @@ export async function createOnboard(box) {
   const canvas = document.createElement("canvas"); canvas.className = "onboard"; canvas.hidden = true;
   const tag = document.createElement("div"); tag.className = "obtag"; tag.hidden = true;
   box.append(canvas, tag);
+  const tags = new Map();   // the chase views' tags, one per car (each pinned over its car every frame)
+  const tagOf = n => { let e = tags.get(n); if (!e) { e = document.createElement("div"); e.className = "obtag"; e.hidden = true; box.append(e); tags.set(n, e); } return e; };
+  const hideTags = () => { for (const e of tags.values()) e.hidden = true; };
   box._onboard = canvas._debug = {};   // (handy from the browser console, like the map's el._map)
   const renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
@@ -673,6 +678,7 @@ export async function createOnboard(box) {
     if (!world || !w) return;
     light(t, wet);
     let own = null;
+    const rig = list.find(d => d.own)?.rig, chase = !!rig?.chase;   // chase: Road or Heli, the camera behind or above the car
     const on = new Set();
     for (const d of list) {
       let c = cars.get(d.n);
@@ -683,8 +689,8 @@ export async function createOnboard(box) {
       const steer = d.own ? d.steer || 0 : 0;
       c.wheel.quaternion.setFromAxisAngle(model.steering.axis, steer);
       for (const f of Object.values(c.fronts)) f.rotation.y = -clamp(steer, -1.8, 1.8) / 10 * 2.2;   // (the road wheels turn about a tenth as far, a little more for the eye)
-      for (const m of c.rig) m.visible = !d.own;
-      for (const m of c.detail) m.visible = !!d.own;
+      for (const m of c.rig) m.visible = !d.own || chase;   // (from the cockpit the pod under the lens isn't drawn; from outside it is)
+      for (const m of c.detail) m.visible = !!d.own && !chase;
       if (c.screen && kit.lcd) { if (d.own) kit.lcd.update(d); c.screen.material = d.own ? kit.lcd.material : kit.mats.screen; }
       if (d.own) {
         own = c;
@@ -699,13 +705,16 @@ export async function createOnboard(box) {
     if (!own) return;
 
     // the camera on the car (in the car's metres: x forward, y up, z to its right)
-    const { from, to } = list.find(d => d.own).rig;
-    if (camera.parent !== own.sprung) own.sprung.add(camera);
+    const { from, to } = rig;
+    const mount = chase ? own.root : own.sprung;   // a chase camera doesn't roll with the body
+    if (camera.parent !== mount) mount.add(camera);
     eye.set(from[0], from[2], -from[1]); aim.set(to[0], to[2], -to[1]);
     camera.position.copy(eye); camera.quaternion.setFromRotationMatrix(look.lookAt(eye, aim, up));
     camera.fov = fov; camera.updateProjectionMatrix();
     scene.updateMatrixWorld();
     // the shadows: a box about 48 m across around the car, from the sun (or the floodlights)
+    const reach = chase && from[2] > 10 ? 70 : 24;   // from the helicopter: shadows over more of the ground
+    if (sun.shadow.camera.right !== reach) { Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: reach * 6 + 150 }); sun.shadow.camera.updateProjectionMatrix(); }
     own.root.getWorldPosition(p3); sun.target.position.copy(p3); sun.position.copy(p3).addScaledVector(sunDir, 150); sun.target.updateMatrixWorld();
 
     // draw: the scene (multisampled, with depth), the motion blur, bloom, then the lens to the screen
@@ -716,11 +725,28 @@ export async function createOnboard(box) {
     u.tColor.value = sceneRT.texture; u.tDepth.value = sceneRT.depthTexture;
     u.projInv.value.copy(camera.projectionMatrixInverse); u.viewInv.value.copy(camera.matrixWorld);
     u.prevViewProj.value.copy(prevVP || viewProj); u.strength.value = dt > 0 && dt < .5 ? clamp(SHUTTER / dt, 0, 1.5) : 0;
+    u.cockpit.value = chase ? Math.hypot(...from) + 4 : COCKPIT;   // the followed car moves with the camera: sharp, like the cockpit
     pass(blurMat, blurRT);
     prevVP = (prevVP || new T.Matrix4()).copy(viewProj);
     bloom.render(renderer, null, blurRT, 0, false);
     finalMat.uniforms.tColor.value = blurRT.texture; finalMat.uniforms.time.value = (performance.now() % 1e5) / 1000;
     pass(finalMat, null);
+
+    if (chase) {   // a tag over every car in sight, pinned to it
+      tag.hidden = true;
+      const far = from[2] > 10 ? 400 : 200, seen = new Set();
+      for (const d of list) {
+        const c = cars.get(d.n); if (!c?.root.visible) continue;
+        c.root.getWorldPosition(p3); const dist = p3.distanceTo(own.root.position); p3.y += 1.25;
+        const s = p3.clone().project(camera);
+        if (s.z >= 1 || Math.abs(s.x) > 1 || Math.abs(s.y) > 1 || dist > far) continue;
+        const e = tagOf(d.n), label = (d.tla || d.num || "").toString();
+        seen.add(e); e.hidden = false; e.classList.toggle("own", !!d.own);
+        if (e.dataset.k !== label) { e.dataset.k = label; e.textContent = label; e.style.setProperty("--tc", d.colour || "#888"); }
+        e.style.transform = `translate(${((s.x * .5 + .5) * box.clientWidth).toFixed(1)}px, ${((-s.y * .5 + .5) * box.clientHeight).toFixed(1)}px) translate(-50%, -100%)`;
+      }
+      for (const e of tags.values()) if (!seen.has(e)) e.hidden = true;
+    } else hideTags();
 
     // the car ahead: its name over it, as on TV
     let best = null, bd = 160;
@@ -730,8 +756,8 @@ export async function createOnboard(box) {
       const s = p3.clone().project(camera);
       if (s.z < 1 && Math.abs(s.x) < .9 && s.y < .95 && dist > 4 && dist < bd) { bd = dist; best = { d, s, dist }; }
     }
-    tag.hidden = !best;
-    if (best) {
+    tag.hidden = chase || !best;
+    if (best && !chase) {
       const label = (best.d.tla || best.d.num || "").toString();
       if (tag.dataset.k !== label) { tag.dataset.k = label; tag.textContent = label; tag.style.setProperty("--tc", best.d.colour || "#888"); }
       tag.style.transform = `translate(${((best.s.x * .5 + .5) * box.clientWidth).toFixed(1)}px, ${((-best.s.y * .5 + .5) * box.clientHeight).toFixed(1)}px) translate(-50%, -100%)`;
@@ -760,10 +786,10 @@ export async function createOnboard(box) {
       lit = "";
     },
     frame,
-    show(on) { canvas.hidden = !on; if (!on) { tag.hidden = true; prevVP = null; lastT = null; } else resize(); },
+    show(on) { canvas.hidden = !on; if (!on) { tag.hidden = true; hideTags(); prevVP = null; lastT = null; } else resize(); },
     destroy() {
       ro.disconnect(); world?.dispose(); tx.dispose(); env?.dispose(); pmrem.dispose(); sceneRT.dispose(); blurRT.dispose(); bloom.dispose();
-      renderer.dispose(); canvas.remove(); tag.remove();
+      renderer.dispose(); canvas.remove(); tag.remove(); for (const e of tags.values()) e.remove();
     }
   };
 }

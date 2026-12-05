@@ -4,7 +4,6 @@ import { esc, hex, store, sleep, photo as photoOf, teamLogo as logoOf, ink, tagV
 import { liveTracker } from "./livepos.js";
 import { createTvSync, MAX_DELAY } from "./tv-sync.js";
 import { liveLapHistory } from "./lap-timing.js";
-import { lapComparisonMarkup, mountLapComparison } from "./lap-comparison.js";
 import { raceFlowData, raceFlowMarkup, mountRaceFlow } from "./race-flow.js";
 import { of1, jolpica, forecast, forecastFor } from "./api.js";
 import { currentSeason, season as seasonOf, allSessions } from "./season.js";
@@ -1583,7 +1582,7 @@ function setTvDelay(seconds) {
   frame();
 }
 // on a phone the panels are grouped under sub-tabs; on a wide screen they all show in two columns
-const GROUPS = [["timing", "Timing"], ["laps", "Laps"], ["track", "Track"], ["rc", "Race control"], ["radio", "Radio"], ["more", "More"]];
+const GROUPS = [["timing", "Timing"], ["track", "Track"], ["rc", "Race control"], ["radio", "Radio"], ["more", "More"]];
 const TAB_REPLAY = ["analysis", "Analysis"];
 const panel = (id, groups, head, body, extra = "") => `<section class="card panel" id="${id}" data-g="${groups}" ${extra}><h2 class="card-h">${head}</h2>${body}</section>`;
 function markup(replay) {
@@ -1618,9 +1617,8 @@ function markup(replay) {
           <ol class="feed" id="flowAlertList" tabindex="0" aria-label="Race control updates"></ol>
         </details>`) : ""}
     <div class="tcol">
-      ${panel("p-tower", "timing", `<span>Timing <small id="part"></small> <small id="batN"></small> <small id="followHint">· tap a driver to follow</small></span><span class="hd-tools"><button class="btn small ghost lap-jump" id="lapJump" type="button">Lap times</button><button class="btn small ghost" id="colsBtn" type="button">Columns</button></span>`,
+      ${panel("p-tower", "timing", `<span>Timing <small id="part"></small> <small id="batN"></small> <small id="followHint">· tap a driver to follow</small></span><span class="hd-tools"><button class="btn small ghost" id="colsBtn" type="button">Columns</button></span>`,
         `<div class="scroll"><table id="tower"></table></div>`)}
-      ${panel("p-laps", "laps", "Lap times", lapComparisonMarkup(replay))}
       ${panel("p-pos", "more", `<span>Race positions</span><small>tap a driver to highlight</small>`, `<div class="chart" id="posChart"></div>`, "hidden")}
       ${panel("p-strat", "more", `<span>Tyre strategy</span><span class="legend2"><span><i style="background:#e10600"></i>Soft</span><span><i style="background:#eab308"></i>Medium</span><span><i style="background:#d1d5db"></i>Hard</span><span><i style="background:#16a34a"></i>Inter</span><span><i style="background:#2563eb"></i>Wet</span></span>`,
         `<div class="strat" id="strat"></div>`)}
@@ -1706,7 +1704,6 @@ function setSub(k) {
   if (mapView !== "classic" && mapShown()) G.preload();   // the map library and circuit shapes, while the session itself loads
   if (k === "track" && circuit) drawCircuit();   // the map's box depends on its width (and the real map starts here on a phone)
   if (k === "track" && geo) requestAnimationFrame(() => geo && geo.resize());
-  if (k === "laps") renderLaps();
   A.shown(k);
 }
 function renderRaceFlow() {
@@ -1718,22 +1715,6 @@ function setQuickFlow(enabled) {
   quickFlow = enabled;
   $("flowQuick").setAttribute("aria-pressed", String(enabled));
   for (const b of $("rSpeed").children) b.setAttribute("aria-pressed", String(!enabled && +b.dataset.s === R.speed));
-}
-let lapComparison = null;
-function renderLaps() {
-  const panel = $("p-laps");
-  if (!lapComparison || !panel?.getClientRects().length) return;
-  const lines = S.TimingData?.Lines || {};
-  const order = Object.keys(lines).sort((a, b) => (+lines[a].Line || 99) - (+lines[b].Line || 99));
-  const drivers = new Map([...new Set(order.concat(Object.keys(S.DriverList || {})))].map(n => [n, driverChoice(n)]));
-  lapComparison({
-    drivers, preferred: follow,
-    getLaps(n, all) {
-      if (mode === "live") return liveLaps.laps(n);
-      return (R.data?.byDriver[n] || []).filter(lap => Number.isInteger(+lap.n) && +lap.n > 0 && (lap.dur > 0 || lap.sec[2] > 0) && (all || lap.end <= R.t))
-        .map(lap => ({ number: +lap.n, time: +lap.recordedDuration, sectors: lap.sec.map(Number) }));
-    }
-  });
 }
 function wire(root) {
   const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
@@ -1783,10 +1764,6 @@ function wire(root) {
     sectorDriver = e.target.value;
     store.set("f1.sectorDriver", sectorDriver);
     renderBests();
-  });
-  on("lapJump", "click", () => {
-    $("p-laps").scrollIntoView({ block: "start" });
-    $("p-laps").querySelector("select").focus({ preventScroll: true });
   });
   on("colsBtn", "click", () => { fillColumns(); $("colSheet").hidden = false; });
   on("colSheet", "click", e => { if (e.target === $("colSheet") || e.target.closest("[data-close]")) $("colSheet").hidden = true; });
@@ -1843,7 +1820,7 @@ function frame() {
   renderNext();
   if (dirty) {
     dirty = false;
-    renderHeader(); renderTower(); renderLaps(); renderBests(); renderRaceControl(); renderPenalties(); renderPositions(); renderStrategy(); renderPits(); renderFollow();
+    renderHeader(); renderTower(); renderBests(); renderRaceControl(); renderPenalties(); renderPositions(); renderStrategy(); renderPits(); renderFollow();
     notifyRaceControl(); renderRadio(); renderChampionship(); renderSectors(); renderFlags();
     if (mode === "replay") { A.render(); renderRaceFlow(); }
   }
@@ -1883,7 +1860,6 @@ export function mountTiming(el, { replay = null, app = null, openFlow = false } 
   applyColumns();
   pressView();
   mode = replay ? "replay" : "live";
-  lapComparison = mountLapComparison($("p-laps"));
   raceFlow = replay ? mountRaceFlow($("p-flow"), {
     step(at) { R.playing = false; setQuickFlow(false); seekTo(at); },
     highlight: setFollow
@@ -1910,7 +1886,6 @@ export function mountTiming(el, { replay = null, app = null, openFlow = false } 
 function stop() {
   if (mode === "off" && !timers.length) return;
   mode = "off"; replayToken++;
-  lapComparison = null;
   raceFlow = flowModel = null; quickFlow = false;
   tvSync = null;
   while (timers.length) clearInterval(timers.pop());

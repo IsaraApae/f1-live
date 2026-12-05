@@ -12,8 +12,10 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 // the camera views that ride with a car (the one you follow, else the leader): where the camera is and what it looks at,
 // in metres along the car's way (fwd) and to its left, and its height
 const RIDES = {
-  heli: { from: [-42, -14, 36], to: [22, 0, 0] },               // a helicopter high above and behind
-  road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42 },         // above and behind, looking down on the car (a chase camera)
+  // Heli and Road are drawn by the same renderer as the Driver view (js/onboard.js), so the three look alike: chase, the
+  // camera behind or above the car instead of in it
+  heli: { from: [-42, -14, 36], to: [22, 0, 0], onboard: true, chase: true },               // a helicopter high above and behind
+  road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42, onboard: true, chase: true },         // above and behind, looking down on the car (a chase camera)
   // the broadcast onboard (T-cam): on the airbox just above and behind the helmet, looking down over the halo, so the helmet,
   // wheel, halo, mirrors and front tyres frame the road as on TV, 14° down. hfov: as wide across as a 16:9 onboard (vertical FOV
   // follows the box). (It looks at a point on the ground: aimed below it, MapLibre moves the camera back along the view.)
