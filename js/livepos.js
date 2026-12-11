@@ -37,7 +37,7 @@ export function liveTracker() {
       }
       c.marks[k] = ts;
     }
-    if (first) c.lap = 0;
+    if (first) c.lap = 0; else c.moved = ts;   // (moved: a mark passed while the page was watching, not where it was when it opened)
     c.n = n; c.at = ts;
   }
 
@@ -67,7 +67,9 @@ export function liveTracker() {
 
   return {
     mark, place,
-    lastMark(num) { return cars[num] ? cars[num].at : -Infinity; },   // when the car last passed a mark (stopped cars stop passing them)
+    // when the car last passed a mark while the page was open: stopped cars stop passing them, and the state the page opened on
+    // isn't a car passing anything (Abu Dhabi 2026: opened days after the race, every car stood on track for 40 s)
+    lastMark(num) { return cars[num]?.moved ?? -Infinity; },
     jump(num) { if (cars[num]) cars[num].shown = null; },   // the next place goes straight to where the marks say
     clear() { for (const k in cars) delete cars[k]; ends.length = seen.length = 0; },
     ends
