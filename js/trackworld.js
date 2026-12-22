@@ -16,13 +16,14 @@ const WALLS = { "Monte Carlo": ["#efdcb8", "#f3e8d2", "#e8c9a0", "#f1d9c6", "#e3
 
 // the colours of each place, set by eye against aerial photographs: land (the open ground), kerbs, the painted run-off beside them
 // (and how wide it is, m), tiled roofs (how many of the smaller buildings have one)
+import { BANDS, grounds, makeRoom, runoff } from "./runoff.js";
 const LOOK = {
   Silverstone: { land: "#6d6f43" }, Hungaroring: { land: "#827a55", paint: ["#2f8468", 4], roofs: .3 }, Imola: { land: "#566a3d", paint: ["#2f8468", 1.6], roofs: .8 },
-  "Spa-Francorchamps": { land: "#46603a", kerb: ["#c8323a", "#e9bd45"], paint: ["#d9a93c", 4] }, Austin: { land: "#8e8068", kerb: ["#cf4f2a", "#eeeeea"], paint: ["#c4522f", 9] }, Melbourne: { land: "#53703a", roofs: .5 },
+  "Spa-Francorchamps": { land: "#46603a", kerb: ["#c8323a", "#e9bd45"] }, Austin: { land: "#8e8068", kerb: ["#cf4f2a", "#eeeeea"], paint: ["#c4522f", 9] }, Melbourne: { land: "#53703a", roofs: .5 },
   "Kuala Lumpur": { land: "#707c49" }, Interlagos: { land: "#7c7a46", paint: ["#3f8573", 3], roofs: .75 }, Catalunya: { land: "#6d7050", paint: ["#2f8f76", 5], roofs: .4 }, Spielberg: { land: "#5b6f44", roofs: .4 },
   "Monte Carlo": { land: "#8b8880", roofs: .7 }, Montreal: { land: "#526c3b" }, Monza: { land: "#5d633d", paint: ["#2f7f64", 3], roofs: .8 }, Suzuka: { land: "#717550", paint: ["#2c8a6c", 4] }, Shanghai: { land: "#8f8763", paint: ["#2f7f64", 1.6] },
   Zandvoort: { land: "#b3a886" }, Singapore: { land: "#5a6e40", roofs: .15 }, Sakhir: { land: "#cdbd97" }, "Mexico City": { land: "#74714e", paint: ["#2c8a5c", 6], roofs: .5 }, "Yas Marina Circuit": { land: "#bdb39a", paint: ["#1f5cb3", 12] },
-  Baku: { land: "#8f8c84", roofs: .35 }, Jeddah: { land: "#a59a84" }, Lusail: { land: "#c2b594", kerb: ["#2f3270", "#eeeeea"], paint: ["#3f8f5c", 6] }, Miami: { land: "#707452", paint: ["#36a9bd", 5], roofs: .3 }, "Las Vegas": { land: "#97908a", roofs: .3 }, Madring: { land: "#b09a74", roofs: .2 }
+  Baku: { land: "#8f8c84", roofs: .35 }, Jeddah: { land: "#a59a84" }, Lusail: { land: "#c2b594", kerb: ["#23263a", "#eeeeea"] }, Miami: { land: "#707452", paint: ["#36a9bd", 5], roofs: .3 }, "Las Vegas": { land: "#97908a", roofs: .3 }, Madring: { land: "#b09a74", roofs: .2 }
 };
 const TILES = ["#b5694a", "#a85c42", "#c07a58", "#96513c"], FLAT = ["#b9bab8", "#a3a5a6", "#cfcdc6", "#8f9295", "#c4bdb0", "#dcdcd8"];
 
@@ -60,6 +61,7 @@ export function realWorld(T, tx, d, { phone = false } = {}) {
   const g = new T.Group(), mats = {}, own = [], rnd = seeded(d.name.length * 977 + d.line.length);
   const night = [];   // materials that light up after dark: [material, how strongly]
   const road = ribbon(points(d.line), { left: d.left, right: d.right, z: d.z, bl: d.bl, br: d.br, ...(d.bank ? { bank: d.bank } : {}) }, true);
+  makeRoom(d.name, road);
   const p = d.pit, s = p.side, lane = ribbon(points(p.line), { inn: p.inn, out: p.out, z: p.z, bi: p.bi, bo: p.bo }, false), [g0, g1] = p.garages.map(v => v * 2), [l0, l1] = (p.drawn || p.main).map(v => v * 2);
   const look = LOOK[d.name] || {}, { n, K } = road, street = d.street === 2, desert = d.ground === "sand";
 
@@ -123,8 +125,11 @@ export function realWorld(T, tx, d, { phone = false } = {}) {
     fill(d.green, "#ff0"); fill(d.wood || [], "#f0f"); fill(d.asphalt, "#f00"); fill(d.water, "#00f");
     c.fillStyle = "#f00";   // beside the road: tarmac to the walls on a street circuit, a strip past the white line elsewhere
     for (let i = 0; i < n; i++) { const a = i, b = (i + 1) % n, w = (q, e, o) => d.apron ? Math.abs(o) : Math.abs(e) + 1.4; c.beginPath(); trace([road.at(a, w(a, road.left[a], road.bl[a])), road.at(b, w(b, road.left[b], road.bl[b])), road.at(b, -w(b, road.right[b], road.br[b])), road.at(a, -w(a, road.right[a], road.br[a]))].map(q => [q[0], -q[2]])); c.fill(); }
+    // ... and behind wide painted run-off, a good way further out
+    if (d.apron) for (const [side, , ...P] of BANDS[d.name] || []) for (let j = 0; j < P.length - 3; j += 3) if (Math.max(P[j + 2], P[j + 5]) > 12 && P[j + 2] < 30) for (let i = P[j] >> 1; i <= P[j + 3] >> 1; i += 2) { const q = road.k(i), [x, , y] = road.at(q, side * ((side > 0 ? road.left : road.right)[q] + 24)); c.beginPath(); c.arc((x - X0) * k, (-y - Y0) * k, 24 * k, 0, 7); c.fill(); }
     for (let i = l0; i < l1 - 1; i++) { c.beginPath(); trace([lane.at(i, s * (lane.inn[i] + .8)), lane.at(i + 1, s * (lane.inn[i + 1] + .8)), lane.at(i + 1, -s * (lane.out[i + 1] + (i >= g0 && i < g1 ? 26 : .8))), lane.at(i, -s * (lane.out[i] + (i >= g0 && i < g1 ? 26 : .8)))].map(q => [q[0], -q[2]])); c.fill(); }
-    fill(d.gravel.map(r => [r]), "#0f0");
+    const lay = (kind, colour) => { c.fillStyle = colour; for (const P of grounds(d.name, road, kind)) { c.beginPath(); trace(P); c.fill(); } };
+    lay("tarmac", "#f00"); fill(d.gravel.map(r => [r]), "#0f0"); lay("gravel", "#0f0");
     if (look.paint) {   // the painted run-off, outside each corner and a little on past it
       c.fillStyle = "#0ff"; const [, wide] = look.paint;
       for (const [side, edge, off] of [[1, road.left, road.bl], [-1, road.right, road.br]]) {
@@ -182,9 +187,10 @@ export function realWorld(T, tx, d, { phone = false } = {}) {
     const use = k => on[k] && !(joins[k] && side === pitSideAt(k)), w = street ? .8 : 1.35;
     const kerb = strip(road, k => side * (edge[k] - .05), k => side * (edge[k] + w), .03, use, 2.4), uv = kerb.getAttribute("uv"); for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i));   // (red and white by turns along it)
     mesh(kerb, mats.kerb);
-    if (!street && !look.paint) mesh(strip(road, k => side * (edge[k] + w), k => side * (edge[k] + w + 1.6), .004, use, 4), mats.verge);
+    if (!street && !look.paint && !BANDS[d.name]) mesh(strip(road, k => side * (edge[k] + w), k => side * (edge[k] + w + 1.6), .004, use, 4), mats.verge);
   }
   function pitSideAt(k) { const [x, y] = road.S[k]; let b = 1e9, q = 0; for (let i = l0; i < l1; i += 4) { const e = Math.hypot(lane.S[i][0] - x, lane.S[i][1] - y); if (e < b) { b = e; q = i; } } return Math.sign((lane.S[q][0] - x) * road.N[k][0] + (lane.S[q][1] - y) * road.N[k][1]) || 1; }
+  if (BANDS[d.name]) for (const [mat, G, order] of runoff(d.name, road, picture, T, phone)) { mats["run" + g.children.length] = mat; mesh(buffer(G.pos, G.uv, G.idx), mat, { order }); }
   // the start line and the grid: 22 boxes, 8 m apart, each side in turn
   const flat = (R, i, o1, o2, len, up = .012) => { const a = Math.round(i), f = v => { const q = R.at(a, v, up), t = R.T[R.k(a)]; return [[q[0] - t[0] * len / 2, q[1], q[2] + t[1] * len / 2], [q[0] + t[0] * len / 2, R.at(a, v, up)[1], q[2] - t[1] * len / 2]]; }; const [a0, a1] = f(Math.min(o1, o2)), [b0, b1] = f(Math.max(o1, o2)); return [a0, a1, b0, b1]; };
   const marks = (list, mat) => { const pos = [], idx = []; for (const q of list) { const v = pos.length / 3; for (const c of q) pos.push(...c); idx.push(v, v + 1, v + 2, v + 2, v + 1, v + 3); } if (pos.length) mesh(buffer(pos, null, idx), mat); };
