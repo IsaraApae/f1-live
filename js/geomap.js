@@ -575,7 +575,7 @@ export async function createMap(el, { dark, onCar }) {
       bounds = nb; bearing = rotation || 0;
       if (moved) camera(false);
     },
-    pitStops() { return onb?.stops() || null; },   // the real circuit's garages, once a ride view has loaded it
+    realPits() { return onb?.pits() || null; },   // the real circuit's pit lane and garages, once a ride view has loaded it
     setPit(pts) {
       pitPts = pts || [];
       pitSteering = tm ? steeringProfile(pitPts.map(toM), false, 8) : [];

@@ -26,6 +26,18 @@ const LOOK = {
 };
 const TILES = ["#b5694a", "#a85c42", "#c07a58", "#96513c"], FLAT = ["#b9bab8", "#a3a5a6", "#cfcdc6", "#8f9295", "#c4bdb0", "#dcdcd8"];
 
+// a recorded drive through the pits (F1's units) put on the lane's middle S (metres): always forwards and evenly, the points the satellites threw
+// off the lane (up to 15 m, now and then) left out
+export function evenDrive(S, raw) {
+  const c = [0]; for (let i = 1; i < S.length; i++) c.push(c[i - 1] + Math.hypot(S[i][0] - S[i - 1][0], S[i][1] - S[i - 1][1]));
+  const at = raw.map(([x, y]) => { let b = 0, bd = Infinity; S.forEach((q, i) => { const e = Math.hypot(q[0] - x / 10, q[1] - y / 10); if (e < bd) { bd = e; b = i; } }); return bd < 5 ? c[b] : null; }), n = at.length, ok = at.flatMap((v, i) => v == null ? [] : [i]);
+  if (ok.length < 2) return raw;
+  let v = at.map((w, i) => { if (w != null) return w; const b = ok.find(j => j > i), a = ok.findLast(j => j < i); return a == null ? at[b] : b == null ? at[a] : at[a] + (at[b] - at[a]) * (i - a) / (b - a); });
+  const up = v.slice(), down = v.slice(); for (let i = 1; i < n; i++) up[i] = Math.max(up[i], up[i - 1]); for (let i = n - 2; i >= 0; i--) down[i] = Math.min(down[i], down[i + 1]);
+  v = v.map((_, i) => (up[i] + down[i]) / 2);
+  for (let pass = 0; pass < 8; pass++) v = v.map((w, i) => i && i < n - 1 ? (v[i - 1] + 2 * w + v[i + 1]) / 4 : w);
+  let k = 1; return v.map(w => { while (k < S.length - 1 && c[k] < w) k++; const u = Math.max(0, Math.min(1, (w - c[k - 1]) / (c[k] - c[k - 1] || 1))); return [0, 1].map(j => (S[k - 1][j] + (S[k][j] - S[k - 1][j]) * u) * 10); });
+}
 export const packUrl = key => `tracks/${key}.json`;
 
 // a road: its middle, edges and heights every 2 m (the file has every 4 m: a smooth curve through its points)
@@ -344,5 +356,5 @@ export function realWorld(T, tx, d, { phone = false } = {}) {
   }
   // a car standing at its garage: from the lane's middle out into its box
   const boxed = (i, k) => { const o = -s * (F - 3.3) * k; return [lane.N[i][0] * o, lane.N[i][1] * o]; };
-  return { group: g, flood, desert, street, mats, seen, under, onLane, boxed, stops, dusk(f) { for (const [m, on, off] of night) m.emissiveIntensity = lerp(off, on, f); }, dispose() { g.traverse(o => { o.geometry?.dispose(); }); for (const m of Object.values(mats)) m.dispose(); for (const t of own) t.dispose(); } };
+  return { group: g, flood, desert, street, mats, seen, under, onLane, boxed, stops, drive: raw => evenDrive(lane.S, raw), dusk(f) { for (const [m, on, off] of night) m.emissiveIntensity = lerp(off, on, f); }, dispose() { g.traverse(o => { o.geometry?.dispose(); }); for (const m of Object.values(mats)) m.dispose(); for (const t of own) t.dispose(); } };
 }

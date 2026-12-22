@@ -1251,6 +1251,7 @@ async function pitLaneFrom(key, sk) {   // the pit lane: the stretch of one ordi
   }
   // how far through each point is, by time but without that car's own stop (each car makes its own, at its own garage): never slower than 20 m/s, nor (the samples' times jitter) faster than 80
   const at = [0]; for (let i = 1; i < seg.length; i++) { const d = Math.hypot(seg[i].x - seg[i - 1].x, seg[i].y - seg[i - 1].y) / 10; at.push(at[i - 1] + Math.max(d / 80 * 1000, Math.min(seg[i].t - seg[i - 1].t, d / 20 * 1000))); }
+  for (let pass = 0; pass < 8; pass++) at.splice(0, at.length, ...at.map((w, i) => i && i < at.length - 1 ? (at[i - 1] + 2 * w + at[i + 1]) / 4 : w));   // evened out like the places, or the speed would jump
   return { raw: seg.map(q => [q.x, q.y]), tf: at.map(v => v / (at[at.length - 1] || 1)), ms: at[at.length - 1] };
 }
 function drawPit() {   // the pit lane: drawn alongside the stretch of track it runs beside, merging in at the entry and exit
@@ -1295,8 +1296,24 @@ function pitPointAt(f) {   // a fraction of the time through the pit lane -> how
   const start = (index - 1) * PIT_LINE_STEP, end = Math.min(index * PIT_LINE_STEP, pitLane.total);
   return [...pitLane.along(dist), index, (dist - start) / (end - start || 1)];
 }
+// the real circuit's pit lane (once a ride view has it): the recorded drive put on it, and each team's box as the nearest moment of that drive
+function pitReal() {
+  const w = pitLane?.raw && geo?.realPits?.(); if (!w) return null;
+  if (pitLane.of !== w) {
+    const Q = w.drive(pitLane.raw), L = pitLane.tf, boxes = {};
+    for (const [name, x, y] of w.stops) {
+      let best = Infinity;
+      for (let i = 1; i < Q.length; i++) {
+        const [a, b] = Q[i - 1], dx = Q[i][0] - a, dy = Q[i][1] - b, u = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1))), e = (a + dx * u - x) ** 2 + (b + dy * u - y) ** 2;
+        if (e < best) { best = e; boxes[name] = L[i - 1] + (L[i] - L[i - 1]) * u; }
+      }
+    }
+    Object.assign(pitLane, { of: w, on: Q, boxes });
+  }
+  return pitLane;
+}
 function pitTrueAt(f) {   // the same moment, where the recorded car really was (F1's own numbers): for the views that draw the real pit lane
-  const L = pitLane.tf, Q = pitLane.raw; f = Math.max(0, Math.min(1, f));
+  const L = pitLane.tf, Q = pitReal()?.on || pitLane.raw; f = Math.max(0, Math.min(1, f));
   let i = 1; while (i < L.length - 1 && L[i] < f) i++;
   const u = L[i] > L[i - 1] ? Math.max(0, Math.min(1, (f - L[i - 1]) / (L[i] - L[i - 1]))) : 0;
   return [Q[i - 1][0] + (Q[i][0] - Q[i - 1][0]) * u, Q[i - 1][1] + (Q[i][1] - Q[i - 1][1]) * u];
@@ -1461,26 +1478,16 @@ function pitBox(num) {
   const own = pitStopOf(mine); if (own != null) return own;
   return .2 + .6 * i / Math.max(1, teams.length - 1) + .012 * Math.max(0, mates.indexOf(String(num)));
 }
-// the real circuit's garages (once a ride view has it): a team's own box, as a fraction of the drive through the lane
+// a team's own box at the real circuit, as a fraction of the drive through the lane
 function pitStopOf(team) {
-  const stops = geo?.pitStops?.(); if (!stops || !pitLane?.raw) return null;
-  if (pitLane.stopsOf !== stops) {
-    pitLane.stopsOf = stops; pitLane.boxes = {};
-    for (const [name, x, y] of stops) {   // the nearest point of the recorded drive, between its two samples
-      const Q = pitLane.raw, L = pitLane.tf; let best = Infinity;
-      for (let i = 1; i < Q.length; i++) {
-        const [a, b] = Q[i - 1], dx = Q[i][0] - a, dy = Q[i][1] - b, u = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1))), e = (a + dx * u - x) ** 2 + (b + dy * u - y) ** 2;
-        if (e < best) { best = e; pitLane.boxes[name] = L[i - 1] + (L[i] - L[i - 1]) * u; }
-      }
-    }
-  }
-  const name = Object.keys(pitLane.boxes).find(n => team.includes(n)); return name ? pitLane.boxes[name] : null;
+  const b = pitReal()?.boxes, name = b && Object.keys(b).find(n => team.includes(n)); return name ? b[name] : null;
 }
 function pitProgress(num, at) {
-  const drive = Math.max(9000, pitLane.ms || 0);   // the lane end to end without stopping, as recorded
+  const lane = Math.max(9000, pitLane.ms || 0);   // the lane end to end without stopping, as recorded
   const box = pitBox(num);
   const through = (from, to, t) => {   // in at from, out at to: drive to the box, stand there, drive out in time to leave at to
-    if (to - from <= drive * 1.05) return (t - from) / (to - from);
+    const drive = Math.min(lane, to - from - 2500);   // a long lane (Silverstone) is driven a little faster, so there's time for the stop
+    if (drive < lane * .85) return (t - from) / (to - from);   // far too quick for a stop: a drive-through
     // braking into its box and pulling away from it: speed falls (and rises) evenly over B ms
     const B = Math.min(1400, to - from - drive), ease = (a, stop) => a < stop - B / 2 ? a : a < stop + B / 2 ? a - (a - stop + B / 2) ** 2 / (2 * B) : null;
     const a = ease(t - from, box * drive), b = ease(to - t, (1 - box) * drive);
@@ -1489,8 +1496,8 @@ function pitProgress(num, at) {
   if (mode === "replay") { const p = R.data.pits.find(x => x.n === num && x.in <= at && at <= x.out); return p ? through(p.in, p.out, at) : box; }
   const since = pitSince[num] = pitSince[num] || at;
   // live: a race's stop is a pass through (it waits near the exit if it takes longer); otherwise the car goes to its garage
-  if ((S.SessionInfo?.Type || "") === "Race") return Math.min(.97, through(since, since + drive + 2500, at));
-  return Math.min(box, (at - since) / drive);
+  if ((S.SessionInfo?.Type || "") === "Race") return Math.min(.97, through(since, since + lane + 2500, at));
+  return Math.min(box, (at - since) / lane);
 }
 function animateCars(ts) {   // each car: a dot on the racing line, with its tag just above it
   if (mode === "off") return;

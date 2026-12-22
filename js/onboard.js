@@ -808,7 +808,7 @@ export async function createOnboard(box) {
     // the circuit as metres east and north (closed), its name (street circuits have their walls at the edge), where it is,
     // and the pit lane's middle line in metres
     // raw: the same outline in F1's own numbers with the circuit's key, for the real circuit's file (js/trackworld.js)
-    stops: () => world?.stops,
+    pits: () => world?.stops && world,
     async setCircuit({ P, name, origin, pit, raw }) {
       const key = [P.length, P[0], name, pit?.lane?.length, pit?.road?.length, raw?.key].join();
       if (key === circuit) return;
