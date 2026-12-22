@@ -421,7 +421,8 @@ export async function createMap(el, { dark, onCar }) {
   function loadOnboard() {
     onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => console.warn("Onboard view unavailable", e));
   }
-  function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM, road: laneRoad } : null }); }
+  let rawLine = null;
+  function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, raw: rawLine, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM, road: laneRoad } : null }); }
   // the 3D cars (js/car3d.js, with three.js), loaded the first time you ride with a car (if it can't load: just the tags)
   let car3 = null, carsP = null;
   function loadCars() {
@@ -472,7 +473,7 @@ export async function createMap(el, { dark, onCar }) {
         steer = from + (to - from) * o.data.pathMix;
       }
       const body = own && !calm.matches ? bodyMotion(c.motion ||= {}, { t: o.data.t, at: o.at, steer, metres: metresBetween }) : null;
-      list.push({ ...o.data, n: o.e, id, at: o.at, hx: o.hx, hy: o.hy, angle: Math.atan2(o.hy || 0, o.hx || 1), own, steer, body, rig: own ? RIDES[viewNow] : null });
+      list.push({ ...o.data, n: o.e, id, box: o.box || 0, at: o.at, hx: o.hx, hy: o.hy, angle: Math.atan2(o.hy || 0, o.hx || 1), own, steer, body, rig: own ? RIDES[viewNow] : null });
     }
     drawMini(c);
     const r = RIDES[viewNow], from = along(c, r.from[0], r.from[1]), to = along(c, r.to[0], r.to[1]);
@@ -553,8 +554,8 @@ export async function createMap(el, { dark, onCar }) {
   await ready;
   return {
     // the track as [lng, lat] points (closed loop), where sectors 1 and 2 end (indexes), the start line, and the corner numbers
-    setTrack(pts, cut, rotation, corners) {
-      trackPts = pts;
+    setTrack(pts, cut, rotation, corners, raw) {   // raw: { key, x, y }, the same points in F1's own numbers
+      trackPts = pts; rawLine = raw;
       const nl = pts.reduce((s, p) => s + p[1], 0) / pts.length;
       if (Math.abs(nl - lat) > 0.01) { lat = nl; roadWidths(); }   // widths in metres depend on it
       trackMetres(pts);
@@ -574,6 +575,7 @@ export async function createMap(el, { dark, onCar }) {
       bounds = nb; bearing = rotation || 0;
       if (moved) camera(false);
     },
+    pitStops() { return onb?.stops() || null; },   // the real circuit's garages, once a ride view has loaded it
     setPit(pts) {
       pitPts = pts || [];
       pitSteering = tm ? steeringProfile(pitPts.map(toM), false, 8) : [];

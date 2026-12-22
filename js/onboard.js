@@ -9,9 +9,9 @@
 // The Road and Heli views use it too (rig.chase): the same world from a camera behind or above the car, which is drawn whole,
 // stays sharp (only the world beyond it smears) and has a tag over every car in sight, as the map's tags were.
 // If anything here can't load, js/geomap.js keeps drawing these views on the map as before.
-import { ink } from "./util.js";
-import { cockpitPaint } from "./cockpit-paint.js";
-import { loadModel, paintZones, zonesOf, FINISH, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
+import { painter } from "./cockpit-paint.js";
+import { realWorld, packUrl } from "./trackworld.js";
+import { loadModel, GIVEN, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
 
 const CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/";
 const THREE = CDN + "+esm", addon = p => CDN + "examples/jsm/" + p + "/+esm";   // (the same three as js/car3d.js)
@@ -27,7 +27,7 @@ const DESERT = /bahrain|sakhir|saudi|jeddah|qatar|losail|abu dhabi|yas|las vegas
 
 // ---------- small tools ----------
 function seeded(seed) { return () => { seed |= 0; seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // smooth noise that wraps at the edges (so textures tile): cells across, fractal octaves
 function noise(w, h, cells, octaves, rnd) {
@@ -189,6 +189,21 @@ export function circuitPath(P, closed = true) {
   let K = T.map((t, i) => { const a = T[(i - 3 + n) % n], b = T[(i + 3) % n]; return (a[0] * b[1] - a[1] * b[0]) / (6 * STEP); });
   for (let pass = 0; pass < 2; pass++) K = K.map((_, i) => { let s = 0; for (let j = -10; j <= 10; j++) s += K[(i + j + n) % n]; return s / 21; });
   return { S, T, N, K, n };
+}
+
+// the map's metres -> F1's own frame in metres: the straight-line fit between the same outline in both
+function frameOf(P, { x, y }) {
+  const n = Math.min(P.length, x.length), mean = f => { let s = 0; for (let i = 0; i < n; i++) s += f(i); return s / n; };
+  const ax = mean(i => P[i][0]), ay = mean(i => P[i][1]), bx = mean(i => x[i] / 10), by = mean(i => y[i] / 10);
+  const c = (f, g) => mean(i => f(i) * g(i)), px = i => P[i][0] - ax, py = i => P[i][1] - ay, qx = i => x[i] / 10 - bx, qy = i => y[i] / 10 - by;
+  const xx = c(px, px), xy = c(px, py), yy = c(py, py), D = xx * yy - xy * xy, row = q => { const u = c(px, q), v = c(py, q); return [(u * yy - v * xy) / D, (v * xx - u * xy) / D]; }, [a, b] = row(qx), [e, f] = row(qy);
+  return (u, v) => [bx + a * (u - ax) + b * (v - ay), by + e * (u - ax) + f * (v - ay)];
+}
+// is this season's layout the one the file was made from? (on average within 12 m of it)
+function fits(line, { x, y }) {
+  const Q = []; let u = 0, v = 0; for (let i = 0; i < line.length; i += 2) Q.push([u += line[i], v += line[i + 1]]);
+  let sum = 0, m = 0; for (let i = 0; i < x.length; i += 6) { let b = Infinity; for (const q of Q) b = Math.min(b, (q[0] - x[i]) ** 2 + (q[1] - y[i]) ** 2); sum += Math.min(1500, Math.sqrt(b)); m++; }
+  return sum / m < 120;
 }
 
 // ---------- the circuit's surroundings, as meshes in circuit metres (three.js: x east, z south, y up) ----------
@@ -441,7 +456,7 @@ export function buildWorld(T, tx, path, { name = "", pit = null, quality = 1 } =
 }
 
 // ---------- the cars: the Blender model with its wheels split off, so the body rides on them ----------
-const UNSPRUNG = new Set(["tyre", "rim", "ring"]);
+const UNSPRUNG = new Set(["tyre", "rim", "ring", "hoop", "nut"]);
 function carKit(T, model, tx) {
   const { geometries, materials, steering } = model;
   // each wheel part split into front left, front right and the rears, the fronts about their own hubs
@@ -467,34 +482,27 @@ function carKit(T, model, tx) {
   const hub = {};
   for (const side of ["fl", "fr"]) { wheels.tyre[side].computeBoundingBox(); hub[side] = wheels.tyre[side].boundingBox.getCenter(new T.Vector3()); }
 
-  const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = (colour, zones = [], chrome = false, finish = "gloss") => once(`p${colour}${JSON.stringify(zones)}${chrome}${finish}`, () => paintZones(T,
-    new T.MeshPhysicalMaterial({ color: new T.Color(colour), ...FINISH[chrome ? "chrome" : finish] || FINISH.gloss }), zones));
-  tx.carbon.repeat.set(40, 40);
+  const paintFor = painter(T, { size: matchMedia("(pointer: coarse)").matches ? 1536 : 2048 });
+  tx.carbon.repeat.set(26, 26);
   const mats = {
-    ...materials,
-    carbon: new T.MeshPhysicalMaterial({ color: 0x15161a, roughness: .42, metalness: .1, clearcoat: 1, clearcoatRoughness: .07, normalMap: geometries.carbon.getAttribute("uv") ? tx.carbon : null, normalScale: new T.Vector2(.35, .35) }),
-    tyre: new T.MeshStandardMaterial({ color: 0x18181a, roughness: .86, envMapIntensity: .45 }),
-    rim: new T.MeshStandardMaterial({ color: 0x1f2024, roughness: .35, metalness: .85 }),
+    ...Object.fromEntries(Object.entries(materials).filter(([k]) => GIVEN.has(k))),
+    carbon: new T.MeshPhysicalMaterial({ color: 0x1b1c20, roughness: .44, metalness: .1, clearcoat: .8, clearcoatRoughness: .12, normalMap: tx.carbon, normalScale: new T.Vector2(.3, .3), side: T.DoubleSide }),
+    tyre: new T.MeshStandardMaterial({ color: 0x1b1b1d, roughness: .88, envMapIntensity: .5 }),
+    nut: new T.MeshStandardMaterial({ color: 0xc9992e, roughness: .35, metalness: .9 }),
+    metal: new T.MeshStandardMaterial({ color: 0x8d8078, roughness: .32, metalness: .95, side: T.DoubleSide }),
     visor: new T.MeshPhysicalMaterial({ color: 0x0b0c10, roughness: .04, metalness: .9, iridescence: .6, iridescenceIOR: 1.6 }),
     mirrorGlass: new T.MeshStandardMaterial({ color: 0xbfc4cc, roughness: .02, metalness: 1 }),
     screen: new T.MeshBasicMaterial({ color: 0x3fd0ff }),
     light: new T.MeshBasicMaterial({ color: new T.Color(1, .1, .12).multiplyScalar(6), toneMapped: false })
   };
-  mats.wheelCarbon = mats.cam = mats.carbon;
-  const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
-  const number = (num, colour) => once("n" + num + colour, () => {
-    const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
-    const x = cv.getContext("2d"); x.font = "italic 900 104px Inter, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = colour; x.fillText(String(num), 96, 70);
-    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.flipY = false;
-    return new T.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
-  });
+  for (const [k, g] of Object.entries(geometries)) if (mats[k] && g.hasAttribute("color")) mats[k].vertexColors = true;   // the car's own shading in its corners, from the model
+  mats.wheelCarbon = new T.MeshPhysicalMaterial({ color: 0x15161a, roughness: .42, metalness: .1, clearcoat: 1, clearcoatRoughness: .07 });
   const lcd = geometries.screen?.getAttribute("uv") ? driverDisplay(T) : null;
 
   function make() {
     // root (where the car is, which way it points) > body (rolls and pitches about its roll centre) > the car, the steering
     // wheel and, on the onboard, the camera; the wheels hang off the root
-    const c = { root: new T.Group(), body: new T.Group(), sprung: new T.Group(), wheel: new T.Group(), fronts: {}, parts: [], key: "" };
+    const c = { root: new T.Group(), body: new T.Group(), sprung: new T.Group(), wheel: new T.Group(), fronts: {}, spins: [], parts: [], key: "" };
     c.body.position.y = .3; c.sprung.position.y = -.3;
     c.root.add(c.body); c.body.add(c.sprung);
     c.wheel.position.copy(steering.centre); c.sprung.add(c.wheel);
@@ -504,10 +512,12 @@ function carKit(T, model, tx) {
       if (WHEEL_PARTS.has(k)) add(c.wheel, geo, k, steering.centre);
       else add(c.sprung, geo, k);
     }
-    for (const k of Object.keys(wheels)) add(c.root, wheels[k].r, k);
+    const axle = new T.Vector3(hub.fl.x * -1, hub.fl.y, 0), rear = new T.Group(); rear.position.copy(axle); c.root.add(rear); c.spins.push(rear);   // (both rears turn about one axle)
+    for (const k of Object.keys(wheels)) add(rear, wheels[k].r, k, axle);
     for (const side of ["fl", "fr"]) {
       const f = new T.Group(); f.position.copy(hub[side]); c.root.add(f); c.fronts[side] = f;
-      for (const k of Object.keys(wheels)) add(f, wheels[k][side], k, hub[side]);
+      const turn = new T.Group(); f.add(turn); c.spins.push(turn);
+      for (const k of Object.keys(wheels)) add(turn, wheels[k][side], k, hub[side]);
     }
     c.rig = c.parts.filter(m => ["cam", "spine", "number"].includes(m.userData.k));
     c.detail = c.parts.filter(m => WHEEL_DETAIL.has(m.userData.k));
@@ -515,16 +525,10 @@ function carKit(T, model, tx) {
     return c;
   }
   function dress(c, d) {
-    const key = [d.team, d.season, d.meeting, d.colour, d.num, d.tyre].join();
+    const key = [d.team, d.season, d.colour, d.num, d.tla, d.tyre].join();
     if (c.key === key) return;
     c.key = key;
-    const livery = cockpitPaint(d);
-    for (const m of c.parts) {
-      const k = m.userData.k, colour = { team: livery.team, halo: livery.halo, mirrors: livery.mirrors, nose: livery.nose, helmet: livery.team }[k];
-      if (colour) m.material = paint(colour, k === "team" ? zonesOf(livery) : [], livery.chrome, k === "helmet" ? "gloss" : livery.finish);
-      if (k === "ring") m.material = ring(d.tyre);
-      if (k === "number") m.material = number(d.num, ink(livery.team));
-    }
+    for (const m of c.parts) m.material = paintFor(m.userData.k, d) || m.material;
   }
   return { make, dress, lcd, mats };
 }
@@ -588,7 +592,11 @@ export async function createOnboard(box) {
   const kit = carKit(T, model, tx);
 
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1.78, .08, 4000);
-  const sky = new Sky(); sky.scale.setScalar(6000); sky.renderOrder = -2; scene.add(sky);   // (the sky, then the ground: under everything)
+  const sky = new Sky(); sky.scale.setScalar(6000); sky.renderOrder = -2; scene.add(sky);
+  // the sky as bright as a real one beside sunlit ground (three's is about four times that: it washed every colour out), its sun
+  // held back so it doesn't spread a white veil over the picture
+  const dimmed = f => f.replace("#include <tonemapping_fragment>", "gl_FragColor.rgb = min(gl_FragColor.rgb * .25, vec3(6.));\n#include <tonemapping_fragment>");
+  sky.material.fragmentShader = dimmed(sky.material.fragmentShader);   // (the sky, then the ground: under everything)
   const night = new T.Mesh(new T.SphereGeometry(3500, 32, 16), new T.ShaderMaterial({ side: T.BackSide, depthWrite: false, fog: false,
     vertexShader: "varying vec3 p; void main() { p = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
     fragmentShader: "varying vec3 p; void main() { float h = clamp(p.y, 0., 1.); vec3 c = mix(vec3(.11, .09, .12), vec3(.008, .012, .03), pow(h, .35)); gl_FragColor = vec4(c + vec3(.2, .1, .05) * exp(-abs(p.y) * 30.), 1.); }" }));
@@ -613,7 +621,7 @@ export async function createOnboard(box) {
   const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quad, quadCam); };
   const bloom = new UnrealBloomPass(new T.Vector2(256, 256), .3, .5, 4);
 
-  let world = null, path = null, circuit = null, place = [0, 0];
+  let world = null, path = null, circuit = null, place = [0, 0], real = null; const packs = {};
   Object.assign(box._onboard, { renderer, scene, camera, sceneRT, blurRT }); Object.defineProperty(box._onboard, "world", { get: () => world });
   const cars = new Map();
   let scale = 1, w = 0, h = 0;
@@ -638,7 +646,7 @@ export async function createOnboard(box) {
     lit = keyNow;
     const dark = s.alt < -4, low = smooth(-4, 14, s.alt);
     sky.visible = !dark; night.visible = dark;
-    if (world) world.flood.visible = s.alt < 8;   // (on well before sunset, as for an evening race)
+    if (world) world.flood.visible = s.alt < 8, world.dusk?.(1 - smooth(-1, 6, s.alt));   // (on well before sunset, as for an evening race)
     // the floodlights' share of the light: none in daylight, all of it from just before sunset (they're on for an evening race)
     const f = 1 - smooth(-1, 6, s.alt);
     if (!dark) {
@@ -648,14 +656,14 @@ export async function createOnboard(box) {
     }
     if (f < .5) {   // the sun
       sunDir.set(...s.dir);
-      sun.color.setRGB(1, .82 + .16 * low, .62 + .33 * low); sun.intensity = (wet ? 1.1 : 3.4) * (.25 + .75 * low);
+      sun.color.setRGB(1, .82 + .16 * low, .62 + .33 * low); sun.intensity = (wet ? 1.1 : 3.9) * (.25 + .75 * low);
       hemi.color.set(wet ? 0x9aa3ad : 0xbcd3f0); hemi.groundColor.set(world?.desert ? 0x8a7656 : 0x4e5a3a); hemi.intensity = wet ? .8 : .55 + .4 * (1 - low);
     } else {        // floodlights: overhead, a little to one side, with what's left of the sky
       sunDir.set(.25, 1, .18).normalize();
       sun.color.set(0xeef2ff); sun.intensity = wet ? 1.8 : 2.3;
       hemi.color.set(dark ? 0x4a5470 : 0x6a6478); hemi.groundColor.set(0x1a1a20); hemi.intensity = dark ? .45 : .55;
     }
-    finalMat.uniforms.exposure.value = (wet ? .42 : .5) * (1 - f) + .95 * f;   // (opening up as the light goes)
+    finalMat.uniforms.exposure.value = (wet ? .72 : .86) * (1 - f) + 1.45 * f;   // (opening up as the light goes)
     fog.color.set(wet ? 0xa8b0b8 : 0xc9d6e3).lerp(new T.Color(dark ? 0x0d1018 : 0x2c2a34), f); fog.density = (wet ? .0028 : .0011) * (1 - f) + .0016 * f;
     bloom.threshold = 2.4 / finalMat.uniforms.exposure.value; bloom.strength = (wet ? .2 : .14) * (1 - f) + .38 * f;   // (only what would burn out: the sun's glints, lamps, a bright sky)
     if (world) world.mats.asphalt.color.setScalar(wet ? .55 : 1), world.mats.asphalt.roughness = wet ? .4 : 1, world.mats.asphalt.envMapIntensity = wet ? 1 : .5, world.mats.asphalt.normalScale.setScalar(wet ? .12 : .6);   // (wet: a mirror of the sky, its grain filled with water)
@@ -665,16 +673,29 @@ export async function createOnboard(box) {
       envScene.add(night.clone());
       const lamp = new T.MeshBasicMaterial({ color: new T.Color(1, .97, .9).multiplyScalar(18) });
       for (let k = 0; k < 10; k++) { const p = new T.Mesh(new T.PlaneGeometry(40, 8), lamp); const a = k / 10 * Math.PI * 2; p.position.set(Math.cos(a) * 300, 120, Math.sin(a) * 300); p.lookAt(0, 0, 0); envScene.add(p); }
-    } else { const s2 = new Sky(); s2.scale.setScalar(4000); s2.material.uniforms = sky.material.uniforms; envScene.add(s2); }
+    } else { const s2 = new Sky(); s2.scale.setScalar(4000); s2.material = sky.material; envScene.add(s2); }
     env?.dispose(); env = pmrem.fromScene(envScene, .02, 1, 6000).texture;
-    scene.environment = env; scene.environmentIntensity = dark ? .7 : 1;
+    scene.environment = env; scene.environmentIntensity = dark ? .7 : .62;
   }
 
   let prevVP = null, lastT = null, frames = 0, since = performance.now(), jolt = [0, 0, 0];
   const viewProj = new T.Matrix4(), look = new T.Matrix4(), eye = new T.Vector3(), aim = new T.Vector3(), up = new T.Vector3(0, 1, 0), p3 = new T.Vector3();
+  let fix = null;   // from the map's metres to the real circuit's (F1's own frame): js/trackworld.js
+  const slips = new Map();   // each car's way still to make up after joining or leaving the pit lane
   function frame({ list, fov, t, wet }) {
     if (!world || !w) return;
     light(t, wet);
+    // into and out of the pit lane: the timing's own entry isn't quite where the lane leaves the track, so what's between the two is
+    // made up over a second or so instead of in one frame
+    const ease = d => {
+      const was = slips.get(d.n), gone = was && t != null ? (t - was.t) / 1000 : 9; let ox = 0, oy = 0;
+      if (gone >= 0 && gone < .6) { const k = Math.exp(-gone / .45); ox = was.ox * k; oy = was.oy * k; if ((was.lane !== !!d.pit || d.pit && Math.hypot(was.rx - d.x, was.ry - d.y) > 8 + gone * 60) && Math.hypot(was.x - d.x, was.y - d.y) < 130) { ox = was.x - d.x; oy = was.y - d.y; } }
+      slips.set(d.n, { x: d.x + ox, y: d.y + oy, ox, oy, rx: d.x, ry: d.y, t, lane: !!d.pit }); return { ...d, x: d.x + ox, y: d.y + oy };
+    };
+    if (fix) list = list.map(d => {
+      const lane = d.pit && world.onLane(d.pit[0] / 10, d.pit[1] / 10); if (lane) return ease({ ...d, ...lane });   // in the pit lane: the real one, not the line drawn beside the track on the map
+      const [x, y] = fix(d.x, d.y), [a, b] = fix(d.x + d.hx, d.y + d.hy), L = Math.hypot(a - x, b - y) || 1; return ease({ ...d, x, y, hx: (a - x) / L, hy: (b - y) / L });
+    });
     let own = null;
     const rig = list.find(d => d.own)?.rig, chase = !!rig?.chase;   // chase: Road or Heli, the camera behind or above the car
     const on = new Set();
@@ -683,7 +704,11 @@ export async function createOnboard(box) {
       if (!c) { c = kit.make(); cars.set(d.n, c); scene.add(c.root); }
       kit.dress(c, d); on.add(d.n);
       c.root.visible = true;
-      c.root.position.set(d.x, 0, -d.y); c.root.rotation.y = Math.atan2(d.hy, d.hx);
+      if (c.at) { const run = Math.hypot(d.x - c.at[0], d.y - c.at[1]); if (run < 12) c.turned = ((c.turned || 0) + run / .355) % (2 * Math.PI); for (const s of c.spins) s.rotation.z = -(c.turned || 0); }   // the wheels turn as far as the car went
+      c.at = [d.x, d.y];
+      const lie = world.under?.(d.x, d.y, d.hx, d.hy, d.pitting, c.lap ||= {}), out = lie?.lane >= 0 && d.box > .01 ? world.boxed(lie.lane, d.box) : [0, 0];
+      c.root.position.set(d.x + out[0], lie?.y || 0, -d.y - out[1]);
+      c.pitch = lerp(c.pitch ?? lie?.pitch ?? 0, lie?.pitch || 0, .25); c.root.rotation.set(lie?.roll || 0, Math.atan2(d.hy, d.hx), c.pitch, "YZX");   // up and down the hills, leaning on a banked corner
       const steer = d.own ? d.steer || 0 : 0;
       c.wheel.quaternion.setFromAxisAngle(model.steering.axis, steer);
       for (const f of Object.values(c.fronts)) f.rotation.y = -clamp(steer, -1.8, 1.8) / 10 * 2.2;   // (the road wheels turn about a tenth as far, a little more for the eye)
@@ -713,7 +738,7 @@ export async function createOnboard(box) {
     // the shadows: a box about 48 m across around the car, from the sun (or the floodlights)
     const reach = chase && from[2] > 10 ? 70 : 24;   // from the helicopter: shadows over more of the ground
     if (sun.shadow.camera.right !== reach) { Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: reach * 6 + 150 }); sun.shadow.camera.updateProjectionMatrix(); }
-    own.root.getWorldPosition(p3); sun.target.position.copy(p3); sun.position.copy(p3).addScaledVector(sunDir, 150); sun.target.updateMatrixWorld();
+    own.root.getWorldPosition(p3); world?.seen?.value.set(p3.x, p3.y + .6, p3.z, reach > 24 ? 13 : 0); sun.target.position.copy(p3); sun.position.copy(p3).addScaledVector(sunDir, 150); sun.target.updateMatrixWorld();
 
     // draw: the scene (multisampled, with depth), the motion blur, bloom, then the lens to the screen
     renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
@@ -782,14 +807,21 @@ export async function createOnboard(box) {
   return {
     // the circuit as metres east and north (closed), its name (street circuits have their walls at the edge), where it is,
     // and the pit lane's middle line in metres
-    setCircuit({ P, name, origin, pit }) {
-      const key = [P.length, P[0], name, pit?.lane?.length, pit?.road?.length].join();
+    // raw: the same outline in F1's own numbers with the circuit's key, for the real circuit's file (js/trackworld.js)
+    stops: () => world?.stops,
+    async setCircuit({ P, name, origin, pit, raw }) {
+      const key = [P.length, P[0], name, pit?.lane?.length, pit?.road?.length, raw?.key].join();
       if (key === circuit) return;
       circuit = key; place = origin || place;
+      const pack = raw?.key ? await (packs[raw.key] ||= fetch(packUrl(raw.key)).then(r => r.ok ? r.json() : null).catch(() => null)) : null;
+      if (key !== circuit) return;   // another circuit was picked meanwhile
+      if (pack && real === raw.key) return;   // (only the pit lane arrived: the real one is drawn already)
       if (world) { scene.remove(world.group); world.dispose(); }
-      path = circuitPath(P);
-      world = path ? buildWorld(T, tx, path, { name, pit }) : null;
+      const same = pack && fits(pack.line, raw); real = same ? raw.key : null; fix = same ? frameOf(P, raw) : null; world = null;
+      if (same) try { world = realWorld(T, tx, pack, { phone: matchMedia("(pointer: coarse)").matches }); } catch (e) { console.warn("Real circuit unavailable", e); fix = real = null; }
+      if (!world) { path = circuitPath(P); world = path ? buildWorld(T, tx, path, { name, pit }) : null; }
       if (world) scene.add(world.group);
+      for (const c of cars.values()) c.lap = c.at = null;
       lit = "";
     },
     frame,

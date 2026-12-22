@@ -1177,7 +1177,7 @@ async function setupGeo() {   // can run several times at once: they share the w
 function pushTrack() {   // the circuit, its sectors, corners, pit lane and flags onto the real map
   if (!geo || !geoRef || !circuit) return;
   circuit.geo = circuit.x.map((x, i) => geoRef.toLngLat(x, circuit.y[i]));
-  geo.setTrack(circuit.geo, secCut, circuit.rotation, cornerLabels.map(c => ({ n: c.n, at: toGeo(c.x, c.y) })));
+  geo.setTrack(circuit.geo, secCut, circuit.rotation, cornerLabels.map(c => ({ n: c.n, at: toGeo(c.x, c.y) })), { key: circuitKey, x: circuit.x, y: circuit.y });
   geo.setPit(pitLane && pitLane.screen ? pitLane.screen.map(p => toGeo(p[0], p[1])) : []);
   flagKey = ""; dirty = true;
 }
@@ -1242,8 +1242,16 @@ async function pitLaneFrom(key, sk) {   // the pit lane: the stretch of one ordi
   let best = [0, -1], run = null;   // the longest stretch off the track
   off.forEach((o, i) => { if (o) { run = run || [i, i]; run[1] = i; if (run[1] - run[0] > best[1] - best[0]) best = run.slice(); } else run = null; });
   if (best[1] - best[0] < 20) return null;
-  const seg = pts.slice(Math.max(0, best[0] - 3), best[1] + 4), t0 = seg[0].t, t1 = seg[seg.length - 1].t;
-  return { raw: seg.map(q => [q.x, q.y]), tf: seg.map(q => (q.t - t0) / (t1 - t0 || 1)) };
+  const seg = pts.slice(Math.max(0, best[0] - 3), best[1] + 4).map(q => ({ ...q }));
+  // the recorded positions jump about by a few metres (now and then 25): the middle one of five, then evened out with their neighbours
+  for (const c of ["x", "y"]) {
+    let v = seg.map((q, i) => i < 2 || i > seg.length - 3 ? q[c] : seg.slice(i - 2, i + 3).map(w => w[c]).sort((a, b) => a - b)[2]);
+    for (let pass = 0; pass < 8; pass++) v = v.map((w, i) => i && i < v.length - 1 ? (v[i - 1] + 2 * w + v[i + 1]) / 4 : w);
+    seg.forEach((q, i) => { q[c] = v[i]; });
+  }
+  // how far through each point is, by time but without that car's own stop (each car makes its own, at its own garage): never slower than 20 m/s, nor (the samples' times jitter) faster than 80
+  const at = [0]; for (let i = 1; i < seg.length; i++) { const d = Math.hypot(seg[i].x - seg[i - 1].x, seg[i].y - seg[i - 1].y) / 10; at.push(at[i - 1] + Math.max(d / 80 * 1000, Math.min(seg[i].t - seg[i - 1].t, d / 20 * 1000))); }
+  return { raw: seg.map(q => [q.x, q.y]), tf: at.map(v => v / (at[at.length - 1] || 1)), ms: at[at.length - 1] };
 }
 function drawPit() {   // the pit lane: drawn alongside the stretch of track it runs beside, merging in at the entry and exit
   const g = $("pit"); if (!g || !circuit || !pitLane) return;
@@ -1286,6 +1294,12 @@ function pitPointAt(f) {   // a fraction of the time through the pit lane -> how
   const index = Math.min(pitLane.screen.length - 1, Math.floor(dist / PIT_LINE_STEP) + 1);
   const start = (index - 1) * PIT_LINE_STEP, end = Math.min(index * PIT_LINE_STEP, pitLane.total);
   return [...pitLane.along(dist), index, (dist - start) / (end - start || 1)];
+}
+function pitTrueAt(f) {   // the same moment, where the recorded car really was (F1's own numbers): for the views that draw the real pit lane
+  const L = pitLane.tf, Q = pitLane.raw; f = Math.max(0, Math.min(1, f));
+  let i = 1; while (i < L.length - 1 && L[i] < f) i++;
+  const u = L[i] > L[i - 1] ? Math.max(0, Math.min(1, (f - L[i - 1]) / (L[i] - L[i - 1]))) : 0;
+  return [Q[i - 1][0] + (Q[i][0] - Q[i - 1][0]) * u, Q[i - 1][1] + (Q[i][1] - Q[i - 1][1]) * u];
 }
 export function rotate(x, y, deg) { const a = deg * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; }
 export const pathOf = pts => "M" + pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join("L");
@@ -1338,7 +1352,7 @@ function renderSectors() {   // where sectors 1 and 2 end, by the fastest sector
   if (key === secKey) return; secKey = key;
   const at = v => { const i = trackLen.findIndex(t => t >= v); return i < 0 ? trackLen.length - 1 : i; };
   const cut = secCut = [0, at(f[0]), at(f[1]), circuit.screen.length - 1];
-  if (geo && geoRef && circuit.geo) geo.setTrack(circuit.geo, cut, circuit.rotation, cornerLabels.map(c => ({ n: c.n, at: toGeo(c.x, c.y) })));
+  if (geo && geoRef && circuit.geo) geo.setTrack(circuit.geo, cut, circuit.rotation, cornerLabels.map(c => ({ n: c.n, at: toGeo(c.x, c.y) })), { key: circuitKey, x: circuit.x, y: circuit.y });
   g.innerHTML = SECTOR_COLOURS.map((c, k) => `<path d="${pathOf(circuit.screen.slice(cut[k], cut[k + 1] + 1).concat(k === 2 ? [circuit.screen[0]] : []))}" fill="none" stroke="${c}" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>`).join("");
 }
 let flagKey = "";
@@ -1444,17 +1458,33 @@ function pitBox(num) {
   const teams = [...new Set(Object.keys(S.DriverList || {}).map(team).filter(Boolean))].sort();
   const mates = Object.keys(S.DriverList || {}).filter(n => team(n) === mine).sort((a, b) => a - b);
   const i = Math.max(0, teams.indexOf(mine));
+  const own = pitStopOf(mine); if (own != null) return own;
   return .2 + .6 * i / Math.max(1, teams.length - 1) + .012 * Math.max(0, mates.indexOf(String(num)));
 }
+// the real circuit's garages (once a ride view has it): a team's own box, as a fraction of the drive through the lane
+function pitStopOf(team) {
+  const stops = geo?.pitStops?.(); if (!stops || !pitLane?.raw) return null;
+  if (pitLane.stopsOf !== stops) {
+    pitLane.stopsOf = stops; pitLane.boxes = {};
+    for (const [name, x, y] of stops) {   // the nearest point of the recorded drive, between its two samples
+      const Q = pitLane.raw, L = pitLane.tf; let best = Infinity;
+      for (let i = 1; i < Q.length; i++) {
+        const [a, b] = Q[i - 1], dx = Q[i][0] - a, dy = Q[i][1] - b, u = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1))), e = (a + dx * u - x) ** 2 + (b + dy * u - y) ** 2;
+        if (e < best) { best = e; pitLane.boxes[name] = L[i - 1] + (L[i] - L[i - 1]) * u; }
+      }
+    }
+  }
+  const name = Object.keys(pitLane.boxes).find(n => team.includes(n)); return name ? pitLane.boxes[name] : null;
+}
 function pitProgress(num, at) {
-  const lanes = Object.values(pitLog).map(s => s.dur * 1000).sort((a, b) => a - b);
-  const drive = Math.max(9000, (lanes.length ? lanes[lanes.length >> 1] : 22000) - 2500);   // the lane end to end at the limit (a stop is ~2.5 s)
+  const drive = Math.max(9000, pitLane.ms || 0);   // the lane end to end without stopping, as recorded
   const box = pitBox(num);
   const through = (from, to, t) => {   // in at from, out at to: drive to the box, stand there, drive out in time to leave at to
     if (to - from <= drive * 1.05) return (t - from) / (to - from);
-    if (t - from < box * drive) return (t - from) / drive;
-    if (to - t < (1 - box) * drive) return 1 - (to - t) / drive;
-    return box;
+    // braking into its box and pulling away from it: speed falls (and rises) evenly over B ms
+    const B = Math.min(1400, to - from - drive), ease = (a, stop) => a < stop - B / 2 ? a : a < stop + B / 2 ? a - (a - stop + B / 2) ** 2 / (2 * B) : null;
+    const a = ease(t - from, box * drive), b = ease(to - t, (1 - box) * drive);
+    return a != null ? a / drive : b != null ? 1 - b / drive : box;
   };
   if (mode === "replay") { const p = R.data.pits.find(x => x.n === num && x.in <= at && at <= x.out); return p ? through(p.in, p.out, at) : box; }
   const since = pitSince[num] = pitSince[num] || at;
@@ -1511,7 +1541,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       const far = Math.hypot(px - c.x, py - c.y), k = c.inPit || far < 6 ? 1 : Math.min(1, dt * 3);   // glide only if it was somewhere else (a red flag)
       c.x += (px - c.x) * k; c.y += (py - c.y) * k;
       if (Math.hypot(px - c.x, py - c.y) < 0.5) c.inPit = true;
-      c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true;
+      c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true; c.pit = pitTrueAt(pf);
       c.boxed = c.inPit && pf === pitBox(num);   // standing at its garage (the map moves it into its box)
     } else {
       if (c.inPit && mode !== "replay") live.jump(num);   // live: just out of the pits, straight to where the marks say
@@ -1519,7 +1549,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       // replay: exactly where its lap timing puts it. Live: where the live tracker has it (it never jumps or goes backwards)
       if (!(red && mode === "replay" && !(pitLane && pitLane.screen))) c.f = target;
       const [x, y, i, u] = pointAt(c.f);
-      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = c.boxed = false;
+      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = c.boxed = false; c.pit = null;
     }
     c.line = +l.Line || 99; seen.add(num);
   }
@@ -1559,7 +1589,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
         z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
-        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, boxed: !!c.boxed && !red, t: at,   // (race time: the onboard's speed, g and sun)
+        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, pit: c.pit, boxed: !!c.boxed && !red, t: at,   // (race time: the onboard's speed, g and sun)
         wet: +((S.WeatherData || {}).Rainfall || 0) > 0
       });
       geo.setLook(n, c.look || "");

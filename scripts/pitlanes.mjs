@@ -22,6 +22,15 @@ async function of1(path) {   // OpenF1's free limit is 30 requests a minute: one
   throw new Error(`OpenF1 didn't answer: ${path}`);
 }
 
+// a car's position sometimes jumps (2026: Hungaroring's and Shanghai's lanes crossed the paddock): drop the points no car could
+// have reached from the last good one, and don't use a stop that has more than a few of them
+export function clean(pts) {
+  const speed = (a, b) => Math.hypot(b.x - a.x, b.y - a.y) / 10 / Math.max(.1, (Date.parse(b.date) - Date.parse(a.date)) / 1000);
+  const good = [];
+  for (const q of pts) if (!good.length || speed(good.at(-1), q) < 130 || Math.hypot(q.x - good.at(-1).x, q.y - good.at(-1).y) < 250) good.push(q);
+  return good.length > pts.length * .95 ? good : [];
+}
+
 let saved = {};
 try { saved = JSON.parse(readFileSync(OUT, "utf8")); } catch (e) {}
 const year = new Date().getUTCFullYear(), now = Date.now();
@@ -38,9 +47,13 @@ circuits: for (const [key, list] of Object.entries(byCircuit)) {
     try {
       const stops = (await of1(`pit?session_key=${s.session_key}`)).filter(p => p.lane_duration > 12 && p.lane_duration < 45);
       if (!stops.length) continue;
-      const p = stops[0], at = Date.parse(p.date);   // the pit time is near the END of the lane: take the whole lane and a little around it
-      const from = new Date(at - (p.lane_duration + 15) * 1000).toISOString(), to = new Date(at + 15000).toISOString();
-      const pts = (await of1(`location?session_key=${s.session_key}&driver_number=${p.driver_number}&date>=${from}&date<=${to}`)).filter(q => q.x || q.y);
+      let pts = [], p;
+      for (p of stops.slice(0, 5)) {
+        const at = Date.parse(p.date);   // the pit time is near the END of the lane: take the whole lane and a little around it
+        const from = new Date(at - (p.lane_duration + 15) * 1000).toISOString(), to = new Date(at + 15000).toISOString();
+        pts = clean((await of1(`location?session_key=${s.session_key}&driver_number=${p.driver_number}&date>=${from}&date<=${to}`)).filter(q => q.x || q.y));
+        if (pts.length >= 30) break;
+      }
       if (pts.length < 30) continue;
       const t0 = Date.parse(pts[0].date);
       saved[key] = { session_key: s.session_key, circuit: s.circuit_short_name, year: s.year,

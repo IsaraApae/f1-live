@@ -1,7 +1,7 @@
 // The ride cameras share the Formula F226 adapted in Blender. Three.js draws it in circuit metres
 // on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
 import { ink } from "./util.js";
-import { cockpitPaint } from "./cockpit-paint.js";
+import { painter } from "./cockpit-paint.js";
 
 const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
@@ -10,68 +10,13 @@ const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GL
 export const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
 export const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
 
-// Paint masks in model metres: x along the car (the tail at -2.5, the nose tip at 3), y up from the ground, side the distance
-// from the centreline. A livery is the team colour with areas painted over it in order (see js/cockpit-paint.js).
-export const COCKPIT_TRIM = {
-  shoulders: "smoothstep(.19, .25, side) * smoothstep(-1.1, -.65, x) * (1.0 - smoothstep(1.23, 1.50, x))",
-  stripe: "(1.0 - smoothstep(.007, .014, abs(side - mix(.21, .112, smoothstep(.6, 2.55, x))))) * smoothstep(.24, .53, x) * (1.0 - smoothstep(2.45, 2.63, x)) * smoothstep(.40, .47, y)",
-  collar: "(1.0 - smoothstep(.034, .068, abs(side - .21))) * smoothstep(-.30, -.21, x) * (1.0 - smoothstep(.49, .62, x)) * smoothstep(.54, .60, y)",
-  sidepods: "(1.0 - smoothstep(.045, .090, abs(side - .49))) * smoothstep(-.53, -.41, x) * (1.0 - smoothstep(.53, .70, x)) * smoothstep(.41, .49, y)",
-  split: "1.0 - smoothstep(-.004, .004, modelPoint.z)",
-  // (edges a centimetre or two wide: crisp like paint, not sprayed)
-  lower: "(1.0 - smoothstep(.45, .47, y)) * (1.0 - smoothstep(1.78, 1.82, x))",               // the car's lower sides (up to halfway up the sidepods; not the nose)
-  floor: "1.0 - smoothstep(.14, .155, y)",                                                  // the floor and its edges
-  frontWing: "smoothstep(2.16, 2.19, x) * (1.0 - smoothstep(.32, .34, y)) * smoothstep(.13, .15, side)",
-  rearWing: "(1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.52, .54, y)",
-  rearWingTop: "(1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.88, .9, y)",              // the rear wing's top flap
-  fin: "(1.0 - smoothstep(.038, .045, side)) * (1.0 - smoothstep(-.64, -.6, x)) * smoothstep(.76, .78, y)",
-  cover: "(1.0 - smoothstep(.32, .34, side)) * smoothstep(-1.92, -1.88, x) * (1.0 - smoothstep(-.3, -.26, x)) * smoothstep(.58, .6, y)",
-  coverSide: "smoothstep(.14, .16, side) * (1.0 - smoothstep(.38, .40, side)) * smoothstep(-1.8, -1.75, x) * (1.0 - smoothstep(-.5, -.45, x)) * smoothstep(.44, .46, y)",
-  coverBand: "(1.0 - smoothstep(.012, .02, abs(y - mix(.50, .78, smoothstep(-1.9, -.5, x))))) * smoothstep(-1.9, -1.85, x) * (1.0 - smoothstep(-.42, -.38, x)) * smoothstep(.1, .12, side)",   // a stripe rising along the engine cover's side
-  podTop: "smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.5, .52, y)",
-  podSide: "smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.22, .24, y) * (1.0 - smoothstep(.5, .52, y))",
-  podFront: "smoothstep(.32, .34, side) * smoothstep(.26, .3, x) * (1.0 - smoothstep(.7, .74, x)) * smoothstep(.22, .24, y)",
-  podLine: "(1.0 - smoothstep(.008, .014, abs(y - .47))) * smoothstep(.32, .34, side) * smoothstep(-1.25, -1.2, x) * (1.0 - smoothstep(.7, .74, x))",   // a thin line along the sidepod
-  chassis: "(1.0 - smoothstep(.32, .34, side)) * smoothstep(.2, .24, x) * (1.0 - smoothstep(2.14, 2.17, x)) * smoothstep(.17, .19, y)",
-  chassisTop: "(1.0 - smoothstep(.1, .12, side)) * smoothstep(.6, .64, x) * (1.0 - smoothstep(2.4, 2.44, x)) * smoothstep(.5, .52, y)",   // a band along the top of the nose
-  noseTip: "smoothstep(2.44, 2.47, x) * (1.0 - smoothstep(.17, .19, side)) * smoothstep(.13, .15, y)",
-  endplates: "(smoothstep(2.16, 2.19, x) * smoothstep(.62, .64, side) + (1.0 - smoothstep(-1.92, -1.88, x)) * smoothstep(.36, .38, side) * smoothstep(.52, .54, y)) * 1.0",   // the wings' end plates
-  rear: "1.0 - smoothstep(-.52, -.48, x)",
-  front: "smoothstep(.48, .52, x)"
-};
-// a material's areas: zones [[area, colour], ...], painted in order over its own colour
-// how the paint takes the light: most liveries gloss; a matte one (Red Bull) or satin (Mercedes' black) soaks it up
-export const FINISH = {
-  gloss: { roughness: .3, metalness: .06, clearcoat: .8, clearcoatRoughness: .12 },
-  satin: { roughness: .5, metalness: .08, clearcoat: .25, clearcoatRoughness: .4 },
-  matte: { roughness: .72, metalness: .02, clearcoat: 0 },
-  chrome: { roughness: .2, metalness: .6, clearcoat: .6, clearcoatRoughness: .15 }
-};
-export function paintZones(T, mat, zones) {
-  zones = (zones || []).filter(([k]) => COCKPIT_TRIM[k]);
-  if (!zones.length) return mat;
-  const point = "varying vec3 modelPoint;", key = JSON.stringify(zones);
-  mat.customProgramCacheKey = () => key;
-  mat.onBeforeCompile = shader => {
-    zones.forEach(([, c], i) => { shader.uniforms["zone" + i] = { value: new T.Color(c) }; });
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\n" + point)
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nmodelPoint = position;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\n" + point + "\n" + zones.map((_, i) => `uniform vec3 zone${i};`).join("\n"))
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        float x = modelPoint.x, y = modelPoint.y, side = abs(modelPoint.z);
-        ${zones.map(([k], i) => `diffuseColor.rgb = mix(diffuseColor.rgb, zone${i}, clamp(${COCKPIT_TRIM[k]}, 0.0, 1.0));`).join("\n        ")}`);
-  };
-  return mat;
-}
-// the areas a livery paints on the bodywork: its zones, or its one trim
-export const zonesOf = livery => livery.zones || (livery.trim ? [livery.trim] : []);
 let model;
 
+// the parts that come with their own material (the cockpit's); the rest are painted by the renderers
+export const GIVEN = new Set(["wheelRubber", "wheelGrip", "screen", "wheelHardware", "wheelControls", "mirrorGlass"]);
 export function loadModel() {
   return model ||= (async () => {
-    const { GLTFLoader } = await import(GLTF);
+    const [T, { GLTFLoader }] = await Promise.all([import(THREE), import(GLTF)]);
     const asset = new URL("../models/formula-car.glb", import.meta.url);
     const version = new URL(import.meta.url).searchParams.get("v");
     if (version) asset.searchParams.set("v", version);
@@ -82,7 +27,12 @@ export function loadModel() {
     const geometries = {}, materials = {};
     scene.traverse(mesh => {
       if (!mesh.isMesh) return;
-      geometries[mesh.name] = mesh.geometry.applyMatrix4(mesh.matrixWorld);
+      const g = mesh.geometry;   // (packed as small integers: read back as metres before anything moves it)
+      for (const [n, a] of Object.entries(g.attributes)) if (a.normalized || a.isInterleavedBufferAttribute) {
+        const out = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = a.getComponent(i, c);
+        g.setAttribute(n, new T.BufferAttribute(out, a.itemSize));
+      }
+      geometries[mesh.name] = g.applyMatrix4(mesh.matrixWorld);
       materials[mesh.name] = mesh.material;
     });
     if (!["team", "carbon", "tyre", "ring", "number", "halo", "mirrors", "nose"].every(part => geometries[part]) || !geometries.number.getAttribute("uv")) {
@@ -127,22 +77,14 @@ export async function carLayer(ml) {
     screen: new T.MeshBasicMaterial({ color: 0x3fd0ff }),
     get wheelCarbon() { return this.carbon; },
     get cam() { return this.carbon; },
+    nut: new T.MeshStandardMaterial({ color: 0xc9992e, roughness: .35, metalness: .9 }),
+    metal: new T.MeshStandardMaterial({ color: 0x8d8078, roughness: .35, metalness: .9 }),
     light: new T.MeshBasicMaterial({ color: 0xff2030 }),
-    ...authored?.materials,
+    ...Object.fromEntries(Object.entries(authored?.materials || {}).filter(([k]) => GIVEN.has(k))),
     shadow: new T.MeshBasicMaterial({ map: shadeTexture, transparent: true, opacity: .53, depthWrite: false })
   };
-  const cache = {}, once = (k, f) => cache[k] ||= f();
-  const paint = (colour, zones = [], chrome = false, finish = "gloss") => once(`paint:${colour}:${JSON.stringify(zones)}:${chrome}:${finish}`, () => paintZones(T, new T.MeshPhysicalMaterial({
-    color: new T.Color(colour), ...FINISH[chrome ? "chrome" : finish] || FINISH.gloss, specularIntensity: .42
-  }), zones));
-  const ring = c => once("r" + c, () => new T.MeshStandardMaterial({ color: new T.Color(c || "#3a3b40"), roughness: .6 }));
-  const number = (num, ink) => once("n" + num + ink, () => {   // the number in the car's ink colour on a clear plate
-    const cv = document.createElement("canvas"); cv.width = 192; cv.height = 128;
-    const x = cv.getContext("2d"); x.font = "italic 900 104px Inter, system-ui, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = ink; x.fillText(String(num), 96, 70);
-    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
-    t.flipY = !authored;   // glTF uses the image's top-left origin
-    return new T.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: .4, polygonOffset: true, polygonOffsetFactor: -2 });
-  });
+  const paintFor = painter(T, { size: 1024 });
+  for (const [k, g] of Object.entries(merged)) if (mats[k] && g.hasAttribute("color")) mats[k].vertexColors = true;   // (the car's own shading)
 
   const scene = new T.Scene(), camera = new T.Camera(), cars = new Map();
   scene.environmentIntensity = .63;
@@ -173,7 +115,7 @@ export async function carLayer(ml) {
       if (plate) for (const s of [1, -1]) {
         const p = new T.Mesh(plate);
         p.position.set(-1, .52, s * .278);
-        p.rotation.y = s > 0 ? 0 : Math.PI;
+        p.rotation.y = s > 0 ? 0 : Math.PI; p.scale.y = -1;   // (the numbers are drawn for the model's plates, top row first)
         c.g.add(p);
         c.rig.push(p);
         c.plates.push(p);
@@ -181,17 +123,11 @@ export async function carLayer(ml) {
       const sh = new T.Mesh(shadow, mats.shadow); sh.position.y = .012; sh.renderOrder = -1; c.g.add(sh);
       scene.add(c.g); cars.set(n, c);
     }
-    const key = [d.team, d.season, d.meeting, d.colour, d.num, d.tyre].join();
+    const key = [d.team, d.season, d.colour, d.num, d.tla, d.tyre].join();
     if (c.key !== key) {
       c.key = key;
-      const livery = cockpitPaint(d);
-      for (const m of c.g.children) {
-        const part = m.userData.k;
-        const colour = livery[part === "spine" ? "team" : part];
-        if (colour) m.material = paint(colour, part === "team" && authored ? zonesOf(livery) : [], livery.chrome, livery.finish);
-        if (part === "ring") m.material = ring(d.tyre);
-      }
-      for (const p of c.plates) p.material = number(d.num, ink(livery.team));
+      for (const m of c.g.children) if (m.userData.k) m.material = paintFor(m.userData.k === "spine" ? "team" : m.userData.k, d) || m.material;
+      for (const p of c.plates) p.material = paintFor("number", d);
     }
     return c;
   }
