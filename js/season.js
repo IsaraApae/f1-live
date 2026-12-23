@@ -16,8 +16,12 @@ export function season(year = new Date().getFullYear()) {
 }
 async function load(year) {
   const ttl = year < new Date().getFullYear() ? 7 * 86400000 : 3 * 3600000;
+  const calendar = jolpica(`${year}.json`, { ttl }).catch(() => null);
+  if (year > new Date().getFullYear()) {   // next year's calendar isn't out yet: nothing for OpenF1 to add to
+    const c = await calendar; if (!c || !c.MRData.RaceTable.Races.length) return { year, rounds: [] };
+  }
   const [jo, meetings, sessions] = await Promise.all([
-    jolpica(`${year}.json`, { ttl }).catch(() => null),
+    calendar,
     of1(`meetings?year=${year}`, { ttl }).catch(() => []),
     of1(`sessions?year=${year}`, { ttl }).catch(() => [])
   ]);
@@ -56,7 +60,10 @@ export const lastRace = (rounds, t = Date.now()) => [...rounds].reverse().find(r
 
 // the season that's on: this year's, or next year's once this one is over and the new calendar is out
 export async function currentSeason() {
-  const y = new Date().getFullYear(), s = await season(y);
+  const y = new Date().getFullYear();
+  const now = season(y);
+  if (new Date().getMonth() === 11) season(y + 1).catch(() => {});   // December: next year's is the one needed, so ask for it alongside
+  const s = await now;
   if (s.rounds.length && s.rounds.some(r => r.end > Date.now())) return s;
   try { const n = await season(y + 1); if (n.rounds.length) return n; } catch (e) {}
   return s;

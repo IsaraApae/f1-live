@@ -27,6 +27,7 @@ function clearSaved() { try { for (const k of Object.keys(localStorage)) if (k.s
 export function clearCache() { clearSaved(); try { caches.delete(DATA); } catch (e) {} }   // (Settings: the finished sessions too)
 
 // OpenF1: one request at a time, at most 3 a second and 28 a minute; "too many" means wait and try again
+// (three together every 1.1 s was tried on 23 Dec 2026: OpenF1 refused 4 of 24, and they took 25 s instead of 9)
 const starts = [];
 let queue = Promise.resolve();
 function slot() {

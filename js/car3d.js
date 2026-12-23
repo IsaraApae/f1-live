@@ -7,6 +7,7 @@ const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
 const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
 const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
+const MESHOPT = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/meshopt_decoder.module.js/+esm";   // unpacks the car (models/pack-car.mjs)
 export const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
 export const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
 
@@ -16,11 +17,13 @@ let model;
 export const GIVEN = new Set(["wheelRubber", "wheelGrip", "screen", "wheelHardware", "wheelControls", "mirrorGlass"]);
 export function loadModel() {
   return model ||= (async () => {
-    const [T, { GLTFLoader }] = await Promise.all([import(THREE), import(GLTF)]);
     const asset = new URL("../models/formula-car.glb", import.meta.url);
     const version = new URL(import.meta.url).searchParams.get("v");
     if (version) asset.searchParams.set("v", version);
-    const { scene } = await new GLTFLoader().loadAsync(asset.href);
+    const file = fetch(asset.href).then(r => { if (!r.ok) throw new Error(`the car: ${r.status}`); return r.arrayBuffer(); });   // alongside three.js, not after it
+    file.catch(() => {});
+    const [T, { GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import(THREE), import(GLTF), import(MESHOPT)]);
+    const { scene } = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(await file, "");
     scene.updateMatrixWorld(true);
 
     // Blender groups the export by paint, tyre marking and cockpit visibility.
