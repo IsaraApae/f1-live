@@ -17,7 +17,7 @@ export function season(year = new Date().getFullYear()) {
 async function load(year) {
   const ttl = year < new Date().getFullYear() ? 7 * 86400000 : 3 * 3600000;
   const calendar = jolpica(`${year}.json`, { ttl }).catch(() => null);
-  if (year > new Date().getFullYear()) {   // next year's calendar isn't out yet: nothing for OpenF1 to add to
+  if (year > new Date().getFullYear() && new Date().getMonth() < 8) {   // next year's calendar isn't out before September: nothing for OpenF1 to add to
     const c = await calendar; if (!c || !c.MRData.RaceTable.Races.length) return { year, rounds: [] };
   }
   const [jo, meetings, sessions] = await Promise.all([
@@ -26,7 +26,9 @@ async function load(year) {
     of1(`sessions?year=${year}`, { ttl }).catch(() => [])
   ]);
   const races = (jo && jo.MRData.RaceTable.Races) || [];
-  const meets = meetings.filter(m => !m.is_cancelled && !/testing/i.test(m.meeting_name));
+  const on = meetings.filter(m => !m.is_cancelled).sort((a, b) => Date.parse(a.date_start) - Date.parse(b.date_start));
+  const meets = on.filter(m => !TEST.test(m.meeting_name)), tests = on.filter(m => TEST.test(m.meeting_name));
+  const ofMeeting = m => sessions.filter(s => s.meeting_key === m.meeting_key && !s.is_cancelled);
   const rounds = races.map(r => {
     const raceAt = Date.parse(`${r.date}T${r.time || "12:00:00Z"}`);
     // the OpenF1 weekend whose last day is race day (a day either side for time zones)
@@ -49,8 +51,36 @@ async function load(year) {
       start: list[0].start, end: list[list.length - 1].end, sprint: list.some(s => s.kind === "sprint"), sessions: list
     };
   });
-  return { year, rounds };
+  // OpenF1 can have a season months before Jolpica (2027: on 1 January, with Jolpica still empty): then its weekends, numbered in order
+  // (a circuit's full name and where it is, for the forecast, from last season's calendar; finished seasons don't need it)
+  let before = [];
+  if (year >= new Date().getFullYear() && ((!rounds.length && meets.length) || tests.length)) before = await jolpica(`${year - 1}.json`, { ttl: 7 * 86400000 }).then(j => j.MRData.RaceTable.Races).catch(() => []);
+  const same = (a, b) => { const k = s => (s || "").normalize("NFD").replace(/[^a-z]/gi, "").toLowerCase(); return k(a) && (k(a).startsWith(k(b)) || k(b).startsWith(k(a))); };
+  const placeOf = m => {
+    const r = rounds.find(x => x.circuitKey === m.circuit_key); if (r) return r;
+    const [circuit, lat, lon] = PLACES[m.circuit_key] || []; if (circuit) return { circuit, lat, lon };
+    const c = (before.find(x => same(x.Circuit.Location.locality, m.location)) || before.filter(x => same(x.raceName, m.meeting_name))[0] || {}).Circuit;
+    return c ? { circuit: fixText(c.circuitName), circuitId: c.circuitId, locality: fixText(c.Location.locality), lat: +c.Location.lat, lon: +c.Location.long } : {};
+  };
+  const weekend = (m, list, more) => {
+    const at = placeOf(m);
+    return { circuit: at.circuit || m.circuit_short_name, circuitId: at.circuitId || "", locality: at.locality || m.location, country: at.country || m.country_name, lat: at.lat, lon: at.lon,
+      flag: f1img(m.country_flag, 144), circuitKey: m.circuit_key || null, meetingKey: m.meeting_key, circuitImage: m.circuit_image || "",
+      start: list[0].start, end: list[list.length - 1].end, sprint: list.some(s => s.kind === "sprint"), sessions: list, ...more };
+  };
+  const timed = (m, kind) => ofMeeting(m).filter(s => kind || KIND[s.session_name]).map(s => ({ kind: kind || KIND[s.session_name], name: s.session_name, short: SHORT[s.session_name] || s.session_name,
+    start: Date.parse(s.date_start), end: Date.parse(s.date_end), key: s.session_key })).sort((a, b) => a.start - b.start);
+  if (!rounds.length) meets.forEach((m, i) => { const list = timed(m); if (list.length) rounds.push(weekend(m, list, { round: i + 1, name: m.meeting_name })); });
+  // pre-season testing, before round 1: not a round (test), with a number of its own for its address
+  const testing = tests.map((m, i) => [m, timed(m, "test"), i]).filter(([, list]) => list.length)
+    .map(([m, list, i], _, all) => weekend(m, list, { round: 101 + i, test: true, name: all.length > 1 ? `Pre-season testing ${i + 1}` : "Pre-season testing" }));
+  return { year, rounds: [...testing, ...rounds].sort((a, b) => a.start - b.start) };
 }
+const TEST = /testing/i;
+// circuits that weren't in 2026's calendar: name, latitude, longitude
+const PLACES = { 63: ["Bahrain International Circuit", 26.0325, 50.5106], 149: ["Jeddah Corniche Circuit", 21.6319, 39.1044], 147: ["Autódromo Internacional do Algarve", 37.227, -8.6267], 59: ["Istanbul Park", 40.9517, 29.405] };
+export const roundText = r => r.test ? "Testing" : `Round ${r.round}`;
+export const races = rounds => rounds.filter(r => !r.test);   // the rounds that count
 
 export const allSessions = rounds => rounds.flatMap(r => r.sessions.map(s => ({ ...s, round: r })));
 // on track now (from 15 minutes before the start to 30 after the end)

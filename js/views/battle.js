@@ -159,7 +159,7 @@ export default {
       return `<div class="bt-where">
           <label class="bt-f y"><span>Season</span><pick-list class="pick" data-k="year">${years.map(y => `<option value="${y}"${y === S.year ? " selected" : ""}>${y}</option>`).join("")}</pick-list></label>
           <label class="bt-f r"><span>Weekend</span><pick-list class="pick" data-k="round"${rounds.length ? "" : " disabled"}>${rounds.length ? rounds.map(r =>
-            `<option value="${r.round}"${r === S.round ? " selected" : ""}>${esc(`R${r.round} · ${r.name.replace(/ Grand Prix$/, " GP")}`)}</option>`).join("") : "<option>No finished weekends yet</option>"}</pick-list></label>
+            `<option value="${r.round}"${r === S.round ? " selected" : ""}>${esc(`${r.test ? "" : `R${r.round} · `}${r.name.replace(/ Grand Prix$/, " GP")}`)}</option>`).join("") : "<option>No finished weekends yet</option>"}</pick-list></label>
           <label class="bt-f s"><span>Session</span><pick-list class="pick" data-k="sess"${sess.length ? "" : " disabled"}>${sess.map(s =>
             `<option value="${s.key}"${s === S.sess ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</pick-list></label>
         </div>

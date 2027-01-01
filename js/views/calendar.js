@@ -2,7 +2,7 @@
 // countdown and the forecast, and the winners of finished races.
 import { esc, fmtTime, fmtDay, fmtWhen, fmtRange, tzName, countdownHtml, dtagHtml, ICONS, skeleton, f1img } from "../util.js";
 import { jolpica, forecast, forecastFor } from "../api.js";
-import { season, currentSeason, liveSession, nextSession, pickedYear, pickYear } from "../season.js";
+import { season, currentSeason, liveSession, nextSession, pickedYear, pickYear, races, roundText } from "../season.js";
 import { shortName, wxHtml, flagImg } from "../calendar-ui.js";
 import { standings as seasonStandings, faceHtml } from "../stats.js";
 
@@ -44,8 +44,8 @@ export default {
     year = years.includes(pickedYear()) ? pickedYear() : cur.year;
     fillYears();
     // next year's calendar, once it's out
-    jolpica(`${cur.year + 1}.json`, { ttl: DAY }).then(j => {
-      if (el.isConnected && j && j.MRData.RaceTable.Races.length) { years.push(cur.year + 1); fillYears(); }
+    season(cur.year + 1).then(n => {
+      if (el.isConnected && n.rounds.length) { years.push(cur.year + 1); fillYears(); }
     }).catch(() => {});
     sel.addEventListener("change", () => { year = +sel.value; pickYear(year); load(); });
 
@@ -84,15 +84,15 @@ export default {
       if (!rounds.length) { el.innerHTML = `<div class="card"><p class="note-line">The ${year} calendar isn't out yet.</p></div>`; return; }
       const live = liveSession(rounds, now);
       const next = year === cur.year ? rounds.find(r => r.end > now || (live && live.round === r)) : null;
-      const done = rounds.filter(r => r.end < now).length;
+      const count = races(rounds).length, done = races(rounds).filter(r => r.end < now).length;
       el.innerHTML =
         (next ? heroHtml(next, live, now) : "") +
         `<section class="card cal-season">
           <div class="cal-season-top">
             <div class="cal-season-t"><b>${year} season</b>
-              <small>${done === rounds.length ? `All ${rounds.length} rounds finished` : done ? `${done} of ${rounds.length} rounds finished · ${rounds.length - done} to go` : `${rounds.length} rounds`}</small></div>
+              <small>${done === count ? `All ${count} rounds finished` : done ? `${done} of ${count} rounds finished · ${count - done} to go` : `${count} rounds`}</small></div>
           </div>
-          <div class="cal-bar" role="progressbar" aria-label="Season progress" aria-valuemin="0" aria-valuemax="${rounds.length}" aria-valuenow="${done}"><i style="width:${(done / rounds.length * 100).toFixed(1)}%"></i></div>
+          <div class="cal-bar" role="progressbar" aria-label="Season progress" aria-valuemin="0" aria-valuemax="${count}" aria-valuenow="${done}"><i style="width:${(done / count * 100).toFixed(1)}%"></i></div>
           <div class="cal-season-bot">
             <div class="seg" role="group" aria-label="Show">${FILTERS.map(([k, label]) => `<button type="button" data-filter="${k}" aria-pressed="${picked.filter === k}">${label}</button>`).join("")}</div>
             <small class="dim">Times in your time zone · ${esc(tzName())}</small>
@@ -120,7 +120,7 @@ export default {
       const state = x => on && on.start === x.start ? "now" : x.end < now ? "done" : "";
       return `<section class="hero cal-next${on ? " is-live" : ""}">
         ${r.circuitImage ? `<img class="cal-trk" src="${esc(f1img(r.circuitImage, 520))}" alt="" fetchpriority="high" onerror="this.remove()">` : ""}
-        <div class="kicker">${on ? `<span class="badge red live">Live</span>` : ""}<span class="wkd-nw">${on ? "" : "Up next · "}Round ${r.round}</span>${r.sprint ? `<span class="badge amber">Sprint</span>` : ""}</div>
+        <div class="kicker">${on ? `<span class="badge red live">Live</span>` : ""}<span class="wkd-nw">${on ? "" : "Up next · "}${roundText(r)}</span>${r.sprint ? `<span class="badge amber">Sprint</span>` : ""}</div>
         <div class="cal-next-top">
           <a class="cal-next-id" href="#/calendar/${year}/${r.round}">
             <span class="cal-where">${flagImg(r)}<h2>${esc(r.name)}</h2></span>
@@ -141,7 +141,7 @@ export default {
           </li>`).join("")}
         </ul>
         <div class="cal-acts">
-          <a class="btn${on ? "" : " primary"}" href="#/calendar/${year}/${r.round}">Weekend details${ICONS.chevron}</a>
+          <a class="btn${on ? "" : " primary"}" href="#/calendar/${year}/${r.round}">${r.test ? "Testing" : "Weekend"} details${ICONS.chevron}</a>
         </div>
       </section>`;
     }
@@ -157,7 +157,7 @@ export default {
         if (!months.length || months[months.length - 1][0] !== m) months.push([m, []]);
         months[months.length - 1][1].push(r);
       }
-      return months.map(([m, list]) => `<h3 class="cal-month">${esc(m)}<small>${list.length} ${list.length > 1 ? "rounds" : "round"}</small></h3>
+      return months.map(([m, list]) => `<h3 class="cal-month">${esc(m)}<small>${(n => n ? `${n} ${n > 1 ? "rounds" : "round"}` : "testing")(races(list).length)}</small></h3>
         <div class="cal-grid">${list.map(r => tile(r, wins[r.round], live, next, now)).join("")}</div>`).join("");
     }
 
@@ -170,12 +170,13 @@ export default {
       else if (win) {
         const p = data.people.get(win.Driver.driverId), c = TEAM_COLOUR[win.Constructor.constructorId] || (p && p.colour) || "#777777";
         foot = `<span class="cal-win" style="--tc:${esc(c)}">${p ? faceHtml(p, 64, "face cal-face") : ICONS.trophy}${dtagHtml(win.number, win.Driver.code, c, true)}<b>${esc(win.Driver.givenName)} ${esc(win.Driver.familyName)}</b><small>${esc(win.Constructor.name)}</small></span>`;
-      } else if (done) foot = `<span class="dim">Results to follow</span>`;
+      } else if (r.test) foot = `<span class="cal-when"><b>${r.sessions.length} days</b>${done ? "Finished" : `from ${fmtWhen(r.start)}`}</span>`;
+      else if (done) foot = `<span class="dim">Results to follow</span>`;
       else if (isNext && nx) foot = `<span class="cal-when"><b>${esc(nx.short)}</b>${fmtWhen(nx.start)}</span>`;
       else foot = `<span class="cal-when"><b>Race</b>${fmtWhen(race.start)}</span>`;
       const cls = ["cal-wk", done && "done", on && "live", isNext && "next"].filter(Boolean).join(" ");
       return `<a class="${cls}" href="#/calendar/${year}/${r.round}">
-        <span class="cal-rnd"><small>Rnd</small><b>${r.round}</b></span>
+        <span class="cal-rnd"><small>${r.test ? "Pre" : "Rnd"}</small><b>${r.test ? "T" : r.round}</b></span>
         <span class="cal-name" title="${esc(r.name)}">${flagImg(r)}<b>${esc(shortName(r.name))}</b></span>
         <span class="cal-date">${fmtRange(r.start, r.end)}</span>
         <span class="cal-loc">${esc(r.circuit)} · ${esc(r.locality)}</span>
