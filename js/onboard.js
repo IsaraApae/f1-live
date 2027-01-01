@@ -9,7 +9,7 @@
 // The Road and Heli views use it too (rig.chase): the same world from a camera behind or above the car, which is drawn whole,
 // stays sharp (only the world beyond it smears) and has a tag over every car in sight, as the map's tags were.
 // If anything here can't load, js/geomap.js keeps drawing these views on the map as before.
-import { painter } from "./cockpit-paint.js";
+import { painter, paintsOf } from "./cockpit-paint.js";
 import { realWorld, packUrl } from "./trackworld.js";
 import { loadModel, GIVEN, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
 
@@ -593,9 +593,10 @@ const parts = () => kitP ||= (async () => {
   return { T, Sky, UnrealBloomPass, model, tx: await textures(T, 1024) };
 })().catch(e => { kitP = null; throw e; });
 const packOf = key => packs[key] ||= fetch(packUrl(key)).then(r => r.ok ? r.json() : null).catch(() => null).then(p => { if (!p) delete packs[key]; return p; });
-export function warm(key) { if (key) packOf(key); parts().catch(() => {}); }
+export function warm(key, season) { if (key) packOf(key); paintsOf(season); parts().catch(() => {}); }
 
-export async function createOnboard(box) {
+export async function createOnboard(box, season) {
+  await paintsOf(season);
   const { T, Sky, UnrealBloomPass, model, tx } = await parts();
   const canvas = document.createElement("canvas"); canvas.className = "onboard"; canvas.hidden = true;
   const tag = document.createElement("div"); tag.className = "obtag"; tag.hidden = true;
