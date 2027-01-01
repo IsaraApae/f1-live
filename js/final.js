@@ -17,6 +17,7 @@ let pending = null, at = 0;
 export async function fixFinal(path, v, { raw, of1 }) {
   const m = FIXABLE.exec(path);
   if (!v || !v.MRData || !m || (m[1] !== "current" && +m[1] !== NOW)) return v;
+  if (v.MRData.StandingsTable && !(v.MRData.StandingsTable.StandingsLists || []).length) return v;   // the season hasn't begun: nothing to put right
   try {
     if (!pending || Date.now() - at > 10 * 60000) { at = Date.now(); pending = changes(raw, of1).catch(() => null); }
     const fix = await pending;

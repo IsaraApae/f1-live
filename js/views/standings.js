@@ -52,7 +52,7 @@ export default {
     if (!el.isConnected) return;
     // a season the standings have (the Calendar can pick next year, which has none yet)
     year = pickedYear() && pickedYear() >= FIRST && pickedYear() <= latest ? pickedYear() : latest;
-    app.setTools(yearPick(year)).querySelector("select").addEventListener("change", e => { year = +e.target.value; pickYear(year); load(); });
+    app.setTools(yearPick(year)).querySelector("pick-list").addEventListener("change", e => { year = +e.target.value; pickYear(year); load(); });
     await load();
   }
 };

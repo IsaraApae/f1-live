@@ -28,8 +28,8 @@ export default {
   tab: "calendar",
   async mount(el, params, app) {
     let timer = 0, gen = 0, cur, data = null, year;
-    const tools = app.setTools(`<select class="pick" aria-label="Season" hidden></select>`);
-    const sel = tools.querySelector("select");
+    const tools = app.setTools(`<pick-list class="pick" aria-label="Season" hidden></pick-list>`);
+    const sel = tools.querySelector("pick-list");
     const years = [];
     const fillYears = () => {
       sel.innerHTML = [...years].reverse().map(y => `<option value="${y}"${y === year ? " selected" : ""}>${y}</option>`).join("");

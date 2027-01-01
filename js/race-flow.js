@@ -54,7 +54,7 @@ export function raceFlowData({ byDriver, positions, drivers, stints, result, sta
 
 export const raceFlowMarkup = `
   <div class="race-flow-tools">
-    <select class="pick" id="flowDriver" aria-label="Highlight driver" disabled><option value="">All drivers</option></select>
+    <pick-list class="pick" id="flowDriver" aria-label="Highlight driver" disabled><option value="">All drivers</option></pick-list>
     <div class="race-flow-steps" role="group" aria-label="Step through laps">
       <button class="btn ghost" type="button" id="flowPrev" aria-label="Previous lap" disabled>‹</button>
       <button class="btn ghost" type="button" id="flowNext" aria-label="Next lap" disabled>›</button>

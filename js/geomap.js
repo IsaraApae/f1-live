@@ -14,7 +14,7 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   // Heli and Road are drawn by the same renderer as the Driver view (js/onboard.js), so the three look alike: chase, the
   // camera behind or above the car instead of in it
-  heli: { from: [-42, -14, 36], to: [22, 0, 0], onboard: true, chase: true },               // a helicopter high above and behind
+  heli: { from: [-31, -10, 27], to: [15, 0, 0], onboard: true, chase: true },               // a helicopter high above and behind
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42, onboard: true, chase: true },         // above and behind, looking down on the car (a chase camera)
   // the broadcast onboard (T-cam): on the airbox just above and behind the helmet, looking down over the halo, so the helmet,
   // wheel, halo, mirrors and front tyres frame the road as on TV, 14° down. hfov: as wide across as a 16:9 onboard (vertical FOV
@@ -239,8 +239,7 @@ export async function createMap(el, { dark, onCar }) {
   function showRide() {   // up close: the road and 3D cars; from afar: the coloured track and dots
     const on = riding(), vis = (id, show) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", show ? "visible" : "none"); } catch (e) {} };   // (before the style loads: its style.load does it)
     for (const id of ["grass", "road", "road-pit", "pit-lines", "pit-div", "pit-build", "pit-fence", "pit-roof", "road-edge1", "road-edge-1", "kerb-w1", "kerb-w-1", "kerb-r1", "kerb-r-1", "cars3d"]) vis(id, on);
-    if (on) loadCars();
-    if (on && RIDES[viewNow].onboard) loadOnboard();
+    if (on) RIDES[viewNow].onboard ? loadOnboard() : loadCars();
     el.classList.toggle("onboard", onboardOn()); onb?.show(onboardOn());
     // the clean look: of the base map only the ground and water, in daytime colours (from afar: the base map as it was)
     const paintOf = l => l.type === "background" ? "background-color" : "fill-color";
@@ -302,7 +301,7 @@ export async function createMap(el, { dark, onCar }) {
       cars.set(n, c);
     }
     at = intoBox(c, at, d.boxed);
-    c.m.setLngLat(at);
+    if (!onboardOn()) c.m.setLngLat(at);   // (its tag on the map: under the 3D picture nobody sees it)
     if (c.z !== d.z) { c.z = d.z; c.e.style.zIndex = String(d.z); }   // the leader's tag on top
     // which way it's moving: from where it was a metre or more back (so a car standing still keeps its heading)
     const m = metresBetween(c.back || at, at);
@@ -312,6 +311,7 @@ export async function createMap(el, { dark, onCar }) {
     }
     c.at = at;
     c.data = d;
+    warmOnboard();
     if (d.cam !== c.cam) { c.cam = d.cam; c.e.classList.toggle("camcar", !!d.cam); }
     if (d.cam) camCar = n;
     if (riding() && !frame) { frame = 1; queueMicrotask(ride); }   // once all the cars have moved this frame
@@ -402,6 +402,10 @@ export async function createMap(el, { dark, onCar }) {
   }
   function heading(c) {   // which way a car points: the way the track runs where it is (or, off the track, the way it's moving), smoothed
     let hx = c.mx, hy = c.my;
+    if (c.data.ahead) {   // on the track: exactly the way its line runs there
+      hx = (c.data.ahead[0] - c.at[0]) * Math.cos(lat * Math.PI / 180); hy = c.data.ahead[1] - c.at[1];
+      const L = Math.hypot(hx, hy); if (L) { c.hx = hx / L; c.hy = hy / L; return; }
+    }
     if (tm) {
       const q = toM(c.at), { P, T } = tm, n = P.length; let best = -1, bd = Infinity;
       const look = i => { const d = (P[i][0] - q[0]) ** 2 + (P[i][1] - q[1]) ** 2; if (d < bd) { bd = d; best = i; } };
@@ -418,8 +422,15 @@ export async function createMap(el, { dark, onCar }) {
   // stays on the map (the camera rig above)
   let onb = null, onbP = null, circuitName = "";
   const onboardOn = () => !!onb && riding() && !!RIDES[viewNow].onboard;
+  // got ready ahead of the tap (about 0.9 MB, once; not on a slow or data-saving connection, where the browser says so)
+  let warmed = false;
+  function warmOnboard() {
+    if (warmed) return; warmed = true;
+    const net = navigator.connection || {}; if (net.saveData || /2g|3g/.test(net.effectiveType || "")) return;
+    setTimeout(() => (window.requestIdleCallback || setTimeout)(() => import("./onboard.js").then(m => m.warm(rawLine && rawLine.key)).catch(() => {})), 1500);
+  }
   function loadOnboard() {
-    onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => console.warn("Onboard view unavailable", e));
+    onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => { console.warn("Onboard view unavailable", e); loadCars(); });   // (only then the map's own 3D cars: a second set of cars to fetch, paint and draw)
   }
   let rawLine = null;
   function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, raw: rawLine, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM, road: laneRoad } : null }); }
@@ -583,7 +594,10 @@ export async function createMap(el, { dark, onCar }) {
       pitLane();
     },
     setFlags(list) { set("flags", fc(list.map(f => line(f.pts, { k: f.k })))); if (!list.length && map.getLayer("flags")) map.setPaintProperty("flags", "line-opacity", 0.9); },
-    setBattles(pairs) { set("bats", fc(pairs.map(p => line(p)))); },
+    setBattles(pairs) {   // (each change makes the map draw again: not when there's none to show, nor under the 3D picture)
+      if (riding() || !pairs.length && !data.bats.features.length) return;
+      set("bats", fc(pairs.map(p => line(p))));
+    },
     moveCar, dropCar, setLook,
     cars: () => [...cars.keys()],
     view(v) { viewNow = v; moved = false; showRide(); if (!riding()) camera(true); },   // picking a view frames the circuit again (riding: the camera follows a car)

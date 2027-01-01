@@ -1,6 +1,7 @@
 // The app: navigation between pages (by the address's #/…), the top bar, and the bottom tabs.
 import { $, $$, ICONS, store } from "./util.js";
 import { busy } from "./api.js";
+import "./pick.js";   // <pick-list>, the dropdown every page uses
 import { watch as cutOut2023 } from "./cutout.js";
 
 cutOut2023();   // 2023's driver photos and team logos, cut out from their backgrounds as they appear

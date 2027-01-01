@@ -20,8 +20,8 @@ export default {
           <span class="seg" id="clock"><button type="button" data-c="24">24-hour</button><button type="button" data-c="12">12-hour</button></span></div></div></div></section>
       <section class="card"><h2 class="card-h">Your driver and team <small>shown on Home</small></h2><div class="card-b">
         <div class="toggles">
-          <label><span>Driver</span><select class="pick" id="favD"><option value="">None</option></select></label>
-          <label><span>Team</span><select class="pick" id="favT"><option value="">None</option></select></label></div>
+          <label><span>Driver</span><pick-list class="pick" id="favD"><option value="">None</option></pick-list></label>
+          <label><span>Team</span><pick-list class="pick" id="favT"><option value="">None</option></pick-list></label></div>
         <p class="note-line small" id="favMsg" hidden>Couldn't load the drivers. <button class="btn" id="favRetry" type="button">Try again</button><small id="favWhy" style="display:block;margin-top:8px;overflow-wrap:anywhere"></small></p></div></section>
       <section class="card"><h2 class="card-h">Live timing</h2><div class="card-b">
         <div class="toggles">

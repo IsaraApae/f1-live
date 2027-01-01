@@ -26,7 +26,7 @@
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font: 14px/1.4 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif; font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
-button, select, input { font: inherit; color: inherit; }
+button, input { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 img { max-width: 100%; }
 h1, h2, h3 { font-family: var(--display); }
@@ -133,8 +133,28 @@ button.row { all: unset; box-sizing: border-box; display: grid; grid-template-co
 .switch input { appearance: none; width: 34px; height: 20px; border-radius: 999px; background: var(--chip); position: relative; margin: 0; cursor: pointer; transition: background .15s; flex: 0 0 34px; }
 .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
 .switch input:checked { background: var(--red); } .switch input:checked::after { transform: translateX(14px); }
-select.pick { appearance: none; background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%238d8d9c' d='m7 10 5 5 5-5z'/%3E%3C/svg%3E") right 8px center / 18px no-repeat;
+pick-list.pick { appearance: none; background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%238d8d9c' d='m7 10 5 5 5-5z'/%3E%3C/svg%3E") right 8px center / 18px no-repeat;
               border: 0; border-radius: 10px; padding: 8px 30px 8px 12px; font-weight: 800; font-size: 13px; cursor: pointer; max-width: 100%; }
+
+pick-list[aria-disabled="true"] { opacity: .5; cursor: default; }
+/* the list it opens (js/pick.js): from the bottom on a phone, in the middle on a computer */
+.pick-sheet { box-sizing: border-box; width: min(420px, calc(100% - 32px)); max-height: min(76vh, 640px); margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 20px;
+              background: var(--panel); color: var(--text); box-shadow: 0 20px 60px var(--shadow); overflow: hidden; }
+.pick-sheet[open] { display: flex; flex-direction: column; animation: pick-in .22s cubic-bezier(.16, 1, .3, 1); }
+.pick-sheet::backdrop { background: rgba(0, 0, 0, .55); }
+.pick-sheet h3 { margin: 0; padding: 16px 18px 10px; font-size: 15px; font-weight: 900; }
+.pick-sheet > div { overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 10px; }
+.pick-sheet button { all: unset; box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: 46px; padding: 8px 12px; border-radius: 11px; font-weight: 700; font-size: 15px; cursor: pointer; }
+.pick-sheet button[style]::before { content: ""; flex: none; width: 4px; height: 20px; margin-right: 11px; border-radius: 2px; background: var(--tc); }
+.pick-sheet button:hover { background: var(--hover); }
+.pick-sheet button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.pick-sheet button[aria-selected="true"] { background: var(--chip); font-weight: 900; }
+@keyframes pick-in { from { transform: translateY(24px); opacity: 0; } }
+@media (max-width: 760px) {
+  .pick-sheet { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 20px 20px 0 0; }
+  .pick-sheet > div { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .pick-sheet[open] { animation: none; } }
 
 /* small labels */
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 900; letter-spacing: .6px; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; background: var(--chip); color: var(--chip-ink); white-space: nowrap; }
@@ -286,11 +306,22 @@ img[src$="#invert"], img.inv { filter: brightness(0) invert(1); }
 .hnews-row > svg { width: 16px; height: 16px; fill: var(--dim); }
 .mini-stand .row { grid-template-columns: 22px auto minmax(0, 1fr) auto; padding: 9px 16px; }
 
+/* the list of replays */
+.replay-hero .kicker { display: flex; align-items: center; gap: 6px; }
+.replay-hero .kicker svg { width: 16px; height: 16px; fill: currentColor; }
+.replay-hero .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.meets { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.meet { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px 12px; align-items: center; padding: 14px 16px; }
+.meet .flag { width: 34px; height: 22px; object-fit: cover; border-radius: 4px; }
+.meet b { display: block; font-weight: 900; font-size: 15px; } .meet small { display: block; color: var(--dim); font-weight: 600; font-size: 12px; }
+.meet .sess { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.meet .sess .btn { flex: 1; min-height: 40px; }
+
 /* settings */
 .settings { display: grid; gap: 16px; max-width: 760px; width: 100%; }
 .settings .note-line.small { padding: 0 0 12px; font-size: 13px; }
 .settings .toggles + .note-line.small { padding-top: 12px; }
-.settings .toggles select.pick { max-width: 60%; }
+.settings .toggles pick-list.pick { max-width: 60%; }
 .settings .trow .seg { flex: 0 0 auto; }
 @media (max-width: 420px) { .settings .trow { flex-wrap: wrap; } }
 .mini-stand .p { font-weight: 900; text-align: right; }
