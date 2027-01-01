@@ -3,10 +3,10 @@
 import { hex, slug } from "./util.js";
 import { AXIS, SEAMS, LIVERIES, HELMETS } from "./liveries.js";
 
-const TEAM = [[/mclaren/, "mclaren"], [/mercedes/, "mercedes"], [/ferrari/, "ferrari"], [/racingbulls|visacashapp|^vcarb$|^rb$/, "racingbulls"], [/redbull/, "redbull"], [/astonmartin/, "astonmartin"],
-              [/alpine/, "alpine"], [/williams/, "williams"], [/haas/, "haas"], [/audi/, "audi"], [/cadillac/, "cadillac"], [/sauber/, "sauber"]];
+const TEAM = [[/mclaren/, "mclaren"], [/mercedes/, "mercedes"], [/ferrari/, "ferrari"], [/racingbulls|alphatauri|visacashapp|^vcarb$|^rb$/, "racingbulls"], [/redbull/, "redbull"], [/astonmartin/, "astonmartin"],
+              [/alpine/, "alpine"], [/williams/, "williams"], [/haas/, "haas"], [/audi/, "audi"], [/cadillac/, "cadillac"], [/sauber|alfaromeo/, "sauber"]];
 // earlier seasons' own cars and helmets, each a file fetched only for a replay from then: paintsOf(season) before its first car is painted
-const FILES = { 2025: () => import("./liveries-2025.js") }, EARLIER = {};
+const FILES = { 2025: () => import("./liveries-2025.js"), 2024: () => import("./liveries-2024.js"), 2023: () => import("./liveries-2023.js") }, EARLIER = {};
 export const paintsOf = async season => { if (FILES[season] && !EARLIER[season]) try { EARLIER[season] = await FILES[season](); } catch (e) { console.warn("Liveries unavailable", e); } };
 const DARK = "#121317";
 const lum = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255; };

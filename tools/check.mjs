@@ -87,12 +87,17 @@ if (shell) { const cached = new Set([...shell[1].matchAll(/"([^"]+)"/g)].map(m =
   if (l.at.length !== all.length || l.at.some((t, i) => i && t < l.at[i - 1]) || off > .5 || spread > 1.6) problems.push(`js/livepos.js: the driving line is ${off.toFixed(2)} m off, its pace varies ${spread.toFixed(2)} times (want under 0.5 and 1.6)`);
 }
 
-// liveries (js/cockpit-paint.js): a later season keeps a team's 2026 one while its colour is about the same, and is plain in a new colour
+// liveries (js/cockpit-paint.js): a later season keeps a team's 2026 one while its colour is about the same, and is plain in a new colour; 2023 to 2025 have their own
 {
-  const { liveryOf } = await import(new URL("../js/cockpit-paint.js", import.meta.url));
+  const { liveryOf, paintsOf } = await import(new URL("../js/cockpit-paint.js", import.meta.url));
   const l = (team, season, colour) => liveryOf({ team, season, colour }), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const teams = { McLaren: "#F47600", "Red Bull Racing": "#4781D7", Audi: "#F50537", Alpine: "#00A1E8", Cadillac: "#909090", Mercedes: "#00D7B6", "Aston Martin": "#229971", Ferrari: "#ED1131", Williams: "#1868DB", "Racing Bulls": "#6C98FF", "Haas F1 Team": "#9C9FA2" };
-  for (const [t, c] of Object.entries(teams)) if (!same(l(t, 2026, c), l(t, 2027, c)) || l(t, 2025, c).base !== c) problems.push(`js/cockpit-paint.js: ${t}'s livery doesn't carry over to 2027, or shows on a 2025 car`);
+  for (const [t, c] of Object.entries(teams)) if (!same(l(t, 2026, c), l(t, 2027, c))) problems.push(`js/cockpit-paint.js: ${t}'s livery doesn't carry over to 2027`);
+  const since = ["McLaren", "Red Bull Racing", "Alpine", "Mercedes", "Aston Martin", "Ferrari", "Williams", "Haas F1 Team"];
+  for (const [y, own] of Object.entries({ 2023: ["AlphaTauri", "Alfa Romeo"], 2024: ["RB", "Kick Sauber"], 2025: ["Racing Bulls", "Kick Sauber"] })) {
+    await paintsOf(+y);
+    for (const t of [...since, ...own]) if (!l(t, +y, "#123456").paint?.length || same(l(t, +y, "#123456"), l(t, 2026, "#123456"))) problems.push(`js/liveries-${y}.js: ${t} has no livery of its own`);
+  }
   if (l("Williams", 2027, "#F5C400").base !== "#F5C400" || l("A New Team", 2027, "#123456").base !== "#123456") problems.push("js/cockpit-paint.js: a team in a new colour, or a new team, isn't painted in it");
 }
 

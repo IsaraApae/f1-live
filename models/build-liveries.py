@@ -175,7 +175,9 @@ export const HELMETS = {{
 print("wrote", os.path.getsize(out))
 # earlier seasons, each in a file of its own, fetched only for a replay from then
 here = os.path.dirname(os.path.abspath(__file__))
-exec(open(os.path.join(here, "liveries-2025.py")).read())
-old = os.path.join(here, "..", "js", "liveries-2025.js")
-open(old, "w").write(f"// Written by models/build-liveries.py: the 2025 cars and helmets, as in liveries.js.\nexport const LIVERIES = {{\n{lines(TEAMS_2025)}\n}};\nexport const HELMETS = {{\n{lines(HELMETS_2025)}\n}};\n")
-print("wrote", os.path.getsize(old))
+for y in (2025, 2024, 2023):
+    exec(open(os.path.join(here, f"liveries-{y}.py")).read())
+for y in (2025, 2024, 2023):
+    old = os.path.join(here, "..", "js", f"liveries-{y}.js")
+    open(old, "w").write(f"// Written by models/build-liveries.py: the {y} cars and helmets, as in liveries.js.\nexport const LIVERIES = {{\n{lines(globals()[f'TEAMS_{y}'])}\n}};\nexport const HELMETS = {{\n{lines(globals()[f'HELMETS_{y}'])}\n}};\n")
+    print("wrote", y, os.path.getsize(old))
