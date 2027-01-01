@@ -425,21 +425,22 @@ export async function createMap(el, { dark, onCar }) {
   let onb = null, onbP = null, circuitName = "";
   const onboardOn = () => !!onb && riding() && !!RIDES[viewNow].onboard;
   // got ready ahead of the tap (about 0.9 MB, once; not on a slow or data-saving connection, where the browser says so)
+  const seasonNow = () => [...cars.values()][0]?.data.season;
   let warmed = false;
   function warmOnboard() {
     if (warmed) return; warmed = true;
     const net = navigator.connection || {}; if (net.saveData || /2g|3g/.test(net.effectiveType || "")) return;
-    setTimeout(() => (window.requestIdleCallback || setTimeout)(() => import("./onboard.js").then(m => m.warm(rawLine && rawLine.key)).catch(() => {})), 1500);
+    setTimeout(() => (window.requestIdleCallback || setTimeout)(() => import("./onboard.js").then(m => m.warm(rawLine && rawLine.key, seasonNow())).catch(() => {})), 1500);
   }
   function loadOnboard() {
-    onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el)).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => { console.warn("Onboard view unavailable", e); loadCars(); });   // (only then the map's own 3D cars: a second set of cars to fetch, paint and draw)
+    onbP = onbP || import("./onboard.js").then(m => m.createOnboard(el, seasonNow())).then(o => { onb = o; toOnboard(); showRide(); }).catch(e => { console.warn("Onboard view unavailable", e); loadCars(); });   // (only then the map's own 3D cars: a second set of cars to fetch, paint and draw)
   }
   let rawLine = null;
   function toOnboard() { if (onb && tm) onb.setCircuit({ P: tm.P, raw: rawLine, name: circuitName, origin: [tm.x0, tm.y0], pit: laneM ? { lane: laneM, road: laneRoad } : null }); }
   // the 3D cars (js/car3d.js, with three.js), loaded the first time you ride with a car (if it can't load: just the tags)
   let car3 = null, carsP = null;
   function loadCars() {
-    carsP = carsP || import("./car3d.js").then(m => m.carLayer(ml)).then(c => { car3 = c; if (tm) c.origin([tm.x0, tm.y0]); addCars(); showRide(); }).catch(e => console.warn(e));
+    carsP = carsP || import("./car3d.js").then(m => m.carLayer(ml, seasonNow())).then(c => { car3 = c; if (tm) c.origin([tm.x0, tm.y0]); addCars(); showRide(); }).catch(e => console.warn(e));
   }
   function addCars() { try { if (car3 && !map.getLayer("cars3d")) map.addLayer(car3.layer); } catch (e) {} }
   let camCar = null, frame = 0, miniKey = "", beside = null, besideAt = NaN;

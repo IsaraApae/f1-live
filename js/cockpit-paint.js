@@ -3,8 +3,11 @@
 import { hex, slug } from "./util.js";
 import { AXIS, SEAMS, LIVERIES, HELMETS } from "./liveries.js";
 
-const TEAM = [[/mclaren/, "mclaren"], [/mercedes/, "mercedes"], [/ferrari/, "ferrari"], [/racingbulls|visacashapp|^vcarb$|^rb$/, "racingbulls"], [/redbull/, "redbull"], [/astonmartin/, "astonmartin"],
-              [/alpine/, "alpine"], [/williams/, "williams"], [/haas/, "haas"], [/audi/, "audi"], [/cadillac/, "cadillac"]];
+const TEAM = [[/mclaren/, "mclaren"], [/mercedes/, "mercedes"], [/ferrari/, "ferrari"], [/racingbulls|alphatauri|visacashapp|^vcarb$|^rb$/, "racingbulls"], [/redbull/, "redbull"], [/astonmartin/, "astonmartin"],
+              [/alpine/, "alpine"], [/williams/, "williams"], [/haas/, "haas"], [/audi/, "audi"], [/cadillac/, "cadillac"], [/sauber|alfaromeo/, "sauber"]];
+// earlier seasons' own cars and helmets, each a file fetched only for a replay from then: paintsOf(season) before its first car is painted
+const FILES = { 2025: () => import("./liveries-2025.js"), 2024: () => import("./liveries-2024.js"), 2023: () => import("./liveries-2023.js") }, EARLIER = {};
+export const paintsOf = async season => { if (FILES[season] && !EARLIER[season]) try { EARLIER[season] = await FILES[season](); } catch (e) { console.warn("Liveries unavailable", e); } };
 const DARK = "#121317";
 const lum = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255; };
 // The liveries were drawn for 2026. A later season keeps a team's until its new one is drawn, unless the team comes in another
@@ -12,7 +15,8 @@ const lum = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16) + 
 const OF_2026 = { mclaren: "#f47600", mercedes: "#00d7b6", ferrari: "#ed1131", racingbulls: "#6c98ff", redbull: "#4781d7", astonmartin: "#229971", alpine: "#00a1e8", williams: "#1868db", haas: "#9c9fa2", audi: "#f50537", cadillac: "#909090" };   // (OpenF1's, 2026)
 const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const drawn = ({ team, season, colour }) => {
-  const m = season >= 2026 && TEAM.find(([p]) => p.test(slug(team))); if (!m) return null;
+  const m = TEAM.find(([p]) => p.test(slug(team))); if (!m) return null;
+  if (season < 2026) return EARLIER[season]?.LIVERIES[m[1]] || null;
   const a = rgb(hex(colour)), b = rgb(OF_2026[m[1]] || hex(colour));
   return season === 2026 || Math.hypot(...a.map((v, i) => v - b[i])) < 110 ? LIVERIES[m[1]] : null;
 };
@@ -158,14 +162,14 @@ export function painter(T, { size = 2048 } = {}) {
   const mates = {};
   // the material for part k of car d, or null for a part every car has alike
   return (k, d) => {
-    const l = liveryOf(d), key = `${slug(d.team)}${drawn(d) ? "" : d.colour}`, plain = (c, fin = l.finish) => once(`${k}${c}${fin}`, () => paint(c, fin));
+    const l = liveryOf(d), key = `${d.season}${slug(d.team)}${drawn(d) ? "" : d.colour}`, plain = (c, fin = l.finish) => once(`${k}${c}${fin}`, () => paint(c, fin));
     switch (k) {
       case "team": case "nose": return body(key, l);
       case "halo": case "mirrors": case "fwmain": case "flap": case "fend": case "rwmain": case "rwflap": return plain(l[k], l[k] === l.base ? l.finish : "gloss");
       case "rend": return once("rend" + key, () => paint(l.rend[0], l.finish === "metal" ? "gloss" : l.finish, m => where(m, "rend" + l.rend[2], { under: { value: new T.Color(l.rend[1]) } }, `if (p.y < ${f(l.rend[2])}) diffuseColor.rgb = under;`)));
       case "helmet": case "visor": {
-        const own = d.season >= 2026 && HELMETS[d.tla], h = own || { base: l.base, visor: "#2a3a5a", strip: "#101216", paint: [] };
-        return k === "visor" ? visor(h) : helmet(own ? d.tla : key, h);
+        const own = (d.season >= 2026 ? HELMETS : EARLIER[d.season]?.HELMETS || {})[d.tla], h = own || { base: l.base, visor: "#2a3a5a", strip: "#101216", paint: [] };
+        return k === "visor" ? visor(h) : helmet(own ? d.season + d.tla : key, h);
       }
       case "hoop": return hoop(l);
       case "rim": return once("rim" + l.rim, () => new T.MeshStandardMaterial({ color: new T.Color(l.rim), roughness: .38, metalness: .8, vertexColors: true }));

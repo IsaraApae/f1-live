@@ -158,8 +158,8 @@ SEAMS = [TL("#00000066", .004, (2.12, 0), (2.12, .2)), TL("#00000066", .004, (1.
     TL("#00000055", .004, (.02, .43), (-.42, .42), (-.95, .30), (-1.6, .22)), TL("#00000055", .004, (.02, .43), (.02, .72)), SL("#00000055", .004, (-.62, 1.03), (-.66, .60)), SL("#00000044", .004, (.02, .50), (-.10, .14)), SL("#00000044", .004, (-.9, .48), (-1.0, .14))]
 louvres = [SL("#0a0b0dcc", .011, (-.50 - .045 * i, .635 - .004 * i), (-.535 - .045 * i, .575 - .004 * i)) for i in range(7)]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "js", "liveries.js")
-heads = ",\n".join(f'  {k}: {json.dumps(v, separators=(",", ":"))}' for k, v in HELMETS.items())
-body = ",\n".join(f'  {k}: {json.dumps(v, separators=(",", ":"))}' for k, v in TEAMS.items())
+lines = lambda d: ",\n".join(f'  {k}: {json.dumps(v, separators=(",", ":"))}' for k, v in d.items())
+heads, body = lines(HELMETS), lines(TEAMS)
 open(out, "w").write(f"""// Written by models/build-liveries.py: each 2026 team's paint as shapes on the body (no logos or sponsor names), traced from the
 // launch photos. A shape: [colour or [colour, colour, from x, to x], line width in mm (0: filled), [x in cm, angle round the body, ...]].
 export const AXIS = {json.dumps(AXIS)};
@@ -173,3 +173,11 @@ export const HELMETS = {{
 }};
 """)
 print("wrote", os.path.getsize(out))
+# earlier seasons, each in a file of its own, fetched only for a replay from then
+here = os.path.dirname(os.path.abspath(__file__))
+for y in (2025, 2024, 2023):
+    exec(open(os.path.join(here, f"liveries-{y}.py")).read())
+for y in (2025, 2024, 2023):
+    old = os.path.join(here, "..", "js", f"liveries-{y}.js")
+    open(old, "w").write(f"// Written by models/build-liveries.py: the {y} cars and helmets, as in liveries.js.\nexport const LIVERIES = {{\n{lines(globals()[f'TEAMS_{y}'])}\n}};\nexport const HELMETS = {{\n{lines(globals()[f'HELMETS_{y}'])}\n}};\n")
+    print("wrote", y, os.path.getsize(old))
