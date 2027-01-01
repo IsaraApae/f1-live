@@ -31,6 +31,9 @@ In the same style as the [Alert Watch](https://github.com/IsaraApae/alert-watch)
 </p>
 <p>
   <img src="docs/replays.jpg" width="395" alt="Replays: the latest session, and every weekend's sessions by season, light and dark">
+  <img src="docs/passing.jpg" width="395" alt="Heli view of the first lap: cars side by side through a hairpin, light and dark">
+</p>
+<p>
   <img src="docs/pick.jpg" width="395" alt="The site's own dropdown: picking a driver for a lap battle, each with their team's colour, light and dark">
 </p>
 
