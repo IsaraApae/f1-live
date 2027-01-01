@@ -1,7 +1,7 @@
 // The timing screen, used by the Live tab and by replays: live from Formula 1's own feed (the browser connects straight to it),
 // or any past session rebuilt from OpenF1 in the live feed's shapes. Only one is on screen at a time.
 import { esc, hex, store, sleep, photo as photoOf, teamLogo as logoOf, ink, tagVars, slug, TYRES, tyreIcon as compoundIcon, lapText, ICONS, countdownHtml, fmtWhen, SHORT } from "./util.js";
-import { liveTracker } from "./livepos.js";
+import { liveTracker, drivingLine, curve } from "./livepos.js";
 import { createTvSync, MAX_DELAY } from "./tv-sync.js";
 import { liveLapHistory } from "./lap-timing.js";
 import { raceFlowData, raceFlowMarkup, mountRaceFlow } from "./race-flow.js";
@@ -736,10 +736,10 @@ const POINTS = { Race: [25, 18, 15, 12, 10, 8, 6, 4, 2, 1], Sprint: [8, 7, 6, 5,
 let standings = null, champTab = "d", champKey = "";
 async function loadStandings() {   // the championship so far, from Jolpica (Ergast's successor)
   try {
-    const [d, c, last] = await Promise.all(["current/driverStandings.json", "current/constructorStandings.json", "current/last/results.json"].map(u => jolpica(u)));
+    const [d, c, last] = await Promise.all(["current/driverStandings.json", "current/constructorStandings.json", "current/last/results.json"].map(u => jolpica(u).catch(e => { if (u.includes("/last/")) return null; throw e; })));   // (no last race before a season's first)
     const dl = d.MRData.StandingsTable.StandingsLists[0] || {}, cl = c.MRData.StandingsTable.StandingsLists[0] || {};
     standings = {
-      round: +dl.round || 0, raceRound: +((last.MRData.RaceTable.Races[0] || {}).round || 0),
+      round: +dl.round || 0, raceRound: +(((last && last.MRData.RaceTable.Races[0]) || {}).round || 0),
       drivers: (dl.DriverStandings || []).map(x => ({ code: x.Driver.code, first: x.Driver.givenName, last: x.Driver.familyName,
                  cid: (x.Constructors.slice(-1)[0] || {}).constructorId, team: (x.Constructors.slice(-1)[0] || {}).name, pts: +x.points, pos: +x.position })),
       teams: (cl.ConstructorStandings || []).map(x => ({ cid: x.Constructor.constructorId, name: x.Constructor.name, pts: +x.points, pos: +x.position }))
@@ -1023,24 +1023,27 @@ function renderPits() {
 // ---------- next session (live, between sessions) ----------
 let sched = null, nextKey = "";
 async function loadSchedule() {
-  try { const s = await currentSeason(); sched = allSessions(s.rounds).sort((a, b) => a.start - b.start); nextKey = ""; } catch (e) {}
+  try { const s = await currentSeason(); sched = allSessions(s.rounds).sort((a, b) => a.start - b.start); nextKey = "";
+    // before a season's first session there's nothing of it to replay yet: last season's
+    if (!sched.some(x => x.key && x.end < Date.now())) { const was = await seasonOf(s.year - 1); sched = [...allSessions(was.rounds).sort((a, b) => a.start - b.start), ...sched]; nextKey = ""; } } catch (e) {}
   schedDone = true; frame();   // (the Next session card is in or isn't: settle)
 }
 function renderNext() {
   // (not before F1's feed has said whether a session is on, while the tab opens: the card would come in and then be pushed down by the session bar's facts, or go again)
   const t = Date.now(), on = mode === "live" && sched && (gotState || !unsettled) && ((S.SessionStatus || {}).Status || "") !== "Started" && !sched.some(s => t >= s.start - 15 * 60000 && t <= s.end + 30 * 60000);
   const next = on && sched.find(s => s.start > t);
-  show("next", !!next);
-  if (!next) return;
-  const last = [...sched].reverse().find(s => s.end < t && s.key), key = next.start + "|" + (last && last.key);
+  const last = on && [...sched].reverse().find(s => s.end < t && s.key), shown = next || last, key = (next && next.start) + "|" + (last && last.key);
+  show("next", !!shown);
+  if (!shown) return;
   if (key !== nextKey) {
     nextKey = key;
-    $("nextName").textContent = `${next.round.name} · ${next.name}`;
-    $("nextWhen").textContent = fmtWhen(next.start);
+    $("nextLabel").textContent = next ? "NEXT SESSION" : "LAST SESSION";
+    $("nextName").textContent = `${shown.round.name} · ${shown.name}`;
+    $("nextWhen").textContent = fmtWhen(shown.start);
     $("nextReplay").hidden = !last;
     if (last) { $("nextReplay").innerHTML = `${ICONS.replay}Replay ${esc(last.short)} · ${esc(last.round.name.replace(/ Grand Prix$/, " GP"))}`; $("nextReplay").href = `#/replay/${last.key}`; }
   }
-  const html = countdownHtml(next.start - t);
+  const html = next ? countdownHtml(next.start - t) : "";
   if ($("nextCount")._html !== html) { $("nextCount").innerHTML = html; $("nextCount")._html = html; }
 }
 
@@ -1136,7 +1139,7 @@ audio.addEventListener("ended", () => {
 // ---------- track map ----------
 // Drawn two ways: on a real map of the circuit's surroundings (geomap.js: 3D or from the top), or as the classic flat outline.
 // Car positions are worked out on the outline either way; the real map gets them turned into longitude and latitude.
-let circuit = null, circuitKey = null, trackLen = [], mapBox = null, sectorIdx = [];
+let circuit = null, circuitKey = null, trackLen = [], line = null, mapBox = null, sectorIdx = [];
 // Heli, Road and Driver ride with a car: they can only be picked while there are cars on the map (a live session or a replay)
 const RIDES = new Set(["heli", "road", "driver"]);
 let canRide = false;
@@ -1337,6 +1340,7 @@ function drawCircuit() {
   const times = circuit.trackPositionTime || [];   // when a real car reached each point: place cars by time through the lap
   const t0 = times[0] || 0, t1 = times[times.length - 1] || 1;
   trackLen = times.length === pts.length ? times.map(t => (t - t0) / (t1 - t0 || 1)) : pts.map((_, i) => i / (pts.length - 1));
+  line = drivingLine(circuit.screen, trackLen); if (line) trackLen = line.at;
   const nearest = (x, y) => { let bi = 0, bd = Infinity; circuit.screen.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd) { bd = d; bi = i; } }); return bi; };
   // marshal sectors: where each starts on the outline, so a yellow flag can light up its stretch of track
   sectorIdx = (circuit.marshalSectors || []).map(s => { const [x, y] = mapBox(rotate(s.trackPosition.x, s.trackPosition.y, rot)); return { n: s.number, i: nearest(x, y) }; }).sort((a, b) => a.i - b.i);
@@ -1404,12 +1408,16 @@ function renderFlags() {   // yellow and double-yellow sectors, lit up on the tr
     geo.setFlags(out);
   }
 }
-export function pointAt(f) {   // a fraction of the lap -> a point on the outline (binary search), and that point's index
+// a fraction of the lap -> a point on the line (binary search), which way it runs there, and the outline's index and share for its steering
+export function pointAt(f) {
   f = ((f % 1) + 1) % 1;
-  let lo = 1, hi = trackLen.length - 1;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (trackLen[m] < f) lo = m + 1; else hi = m; }
-  const i = lo, a = trackLen[i - 1], b = trackLen[i], u = b > a ? (f - a) / (b - a) : 0, p = circuit.screen[i - 1], q = circuit.screen[i];
-  return [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, i, u];
+  const l = line, t = l ? l.t : trackLen, P = l ? l.P : circuit.screen, n = t.length, last = l && f >= t[n - 1];   // (the last stretch leads back to the first point)
+  let lo = 1, hi = n - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < f) lo = m + 1; else hi = m; }
+  const i = last ? n : lo, j = last ? 0 : i, a = t[i - 1], b = last ? 1 : t[i], u = b > a ? (f - a) / (b - a) : 0, p = P[i - 1], q = P[j];
+  if (!l) return [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, q[0] - p[0], q[1] - p[1], i, u];
+  const v = l.way[i - 1], w = l.way[j], from = l.i[i - 1], x = from + ((last ? l.end : l.i[j]) - from) * u, ix = Math.min(l.end, Math.floor(x) + 1);
+  return [...curve(p, q, v, w, l.pace[i - 1] * (b - a), l.pace[j] * (b - a), u), v[0] + (w[0] - v[0]) * u, v[1] + (w[1] - v[1]) * u, ix, x - ix + 1];
 }
 let frameMs = 16;   // live: how long since the last frame, for the live tracker
 export function lapFraction(num, l, t = now()) {
@@ -1463,7 +1471,7 @@ function renderDriverCamera(n, d, line, stint) {
     <span aria-label="Position ${+position > 0 ? +position : 'unknown'}">P${+position > 0 ? +position : '–'}</span> · Lap ${lap > 0 ? lap : '–'}
     <div class="camera-tyres" title="Compound and laps on this set">${tyre} · ${ageText}</div>`;
 }
-let lastFrame = 0, lastLiveFrame = 0, rafId = 0;
+let lastFrame = 0, lastLiveFrame = 0, rafId = 0, skew = NaN;
 const SVGNS = "http://www.w3.org/2000/svg";
 const pitSince = {};   // live: when each car was first seen in the pit lane
 // Where in the pit lane a car is (0: the entry, 1: the exit). It drives at the speed limit (the lane in the usual time for a
@@ -1499,11 +1507,27 @@ function pitProgress(num, at) {
   if ((S.SessionInfo?.Type || "") === "Race") return Math.min(.97, through(since, since + lane + 2500, at));
   return Math.min(box, (at - since) / lane);
 }
+// one recorded lap's end doesn't quite meet the next one's start (a few hundredths of a second: metres at speed). The hop is made
+// up over about half a second instead of in one frame
+function joined(c, f, at) {
+  const gone = at - c.rawAt, near = x => x - Math.round(x);
+  if (c.raw == null || !(gone > 0 && gone < 400)) { if (gone !== 0) { c.slip = 0; c.rate = null; } }   // (just here, or the replay jumped)
+  else {
+    const step = near(f - c.raw), odd = c.rate == null ? 0 : step - c.rate * gone;
+    c.slip = (c.slip || 0) * Math.exp(-gone / 500);
+    if (Math.abs(odd) > .0001 && Math.abs(odd) < .01) c.slip -= odd; else c.rate = step / gone;
+  }
+  c.raw = f; c.rawAt = at;
+  return f + (c.slip || 0);
+}
 function animateCars(ts) {   // each car: a dot on the racing line, with its tag just above it
   if (mode === "off") return;
   rafId = requestAnimationFrame(animateCars);
   const g = $("cars");
-  const at = mode === "replay" && R.playing && R.last ? Math.min(R.end, R.t + (performance.now() - R.last) * R.speed) : now();   // replay: the moment this frame shows
+  // the moment this frame shows, by the screen's own clock (ts): the time this happens to run wanders by milliseconds, and at
+  // 300 km/h each one is 8 cm of jitter
+  const wall = Date.now() - performance.now(); if (!(Math.abs(wall - skew) < 50)) skew = wall;   // (kept steady: Date.now() only counts whole milliseconds)
+  const at = mode === "replay" ? R.playing && R.last ? Math.min(R.end, R.t + (ts - R.last) * R.speed) : R.t : tvSync ? tvSync.time(skew + ts) : skew + ts;
   frameMs = Math.min(100, mode === "live" ? (lastLiveFrame ? at - lastLiveFrame : 0) : (lastFrame ? ts - lastFrame : 0));
   lastFrame = ts; lastLiveFrame = at;
   const dt = frameMs / 1000;
@@ -1548,23 +1572,23 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       const far = Math.hypot(px - c.x, py - c.y), k = c.inPit || far < 6 ? 1 : Math.min(1, dt * 3);   // glide only if it was somewhere else (a red flag)
       c.x += (px - c.x) * k; c.y += (py - c.y) * k;
       if (Math.hypot(px - c.x, py - c.y) < 0.5) c.inPit = true;
-      c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true; c.pit = pitTrueAt(pf);
+      c.way = c.raw = null; c.pathIndex = c.inPit ? i : null; c.pathMix = u; c.pitting = true; c.pit = pitTrueAt(pf);
       c.boxed = c.inPit && pf === pitBox(num);   // standing at its garage (the map moves it into its box)
     } else {
       if (c.inPit && mode !== "replay") live.jump(num);   // live: just out of the pits, straight to where the marks say
       c.inPit = false;
       // replay: exactly where its lap timing puts it. Live: where the live tracker has it (it never jumps or goes backwards)
-      if (!(red && mode === "replay" && !(pitLane && pitLane.screen))) c.f = target;
-      const [x, y, i, u] = pointAt(c.f);
-      c.x = x; c.y = y; c.pathIndex = i; c.pathMix = u; c.pitting = c.boxed = false; c.pit = null;
+      if (!(red && mode === "replay" && !(pitLane && pitLane.screen))) c.f = mode === "replay" ? joined(c, target, at) : target;
+      const [x, y, dx, dy, i, u] = pointAt(c.f), L = Math.hypot(dx, dy);
+      c.x = x; c.y = y; c.way = L ? [dx / L, dy / L] : null; c.pathIndex = i; c.pathMix = u; c.pitting = c.boxed = false; c.pit = null;
     }
     c.line = +l.Line || 99; seen.add(num);
   }
   for (const [num, c] of Object.entries(cars)) if (!seen.has(num)) { c.el.remove(); delete cars[num]; }
   const order = Object.entries(cars).sort((a, b) => a[1].line - b[1].line);
   if (!!order.length !== canRide) { canRide = !!order.length; pressView(); if (geo && geoRef && mapView !== "classic") geo.view(viewNow()); }
-  const H = 12, W0 = circuit.w;
-  for (const [, c] of order) {
+  const H = 12, W0 = circuit.w, onMap = geo && geoRef && $("mapwrap").classList.contains("geo");
+  if (!onMap) for (const [, c] of order) {   // the flat outline (behind the real map nobody sees it)
     const sc = c.inPit ? 0.7 : 1, w = c.w * sc, h = H * sc, gap = c.inPit ? 5 : 8;   // in the pit lane: smaller
     // the tag sits straight above its car, always the same: it never moves on its own (below, at the top edge of the map)
     c.lx = Math.max(1, Math.min(W0 - w - 1, c.x - w / 2));
@@ -1580,10 +1604,10 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
   }
   const bats = battlePairs.filter(([a, b]) => cars[a] && cars[b]).map(([a, b]) =>
     `<line x1="${cars[a].x.toFixed(1)}" y1="${cars[a].y.toFixed(1)}" x2="${cars[b].x.toFixed(1)}" y2="${cars[b].y.toFixed(1)}"/>`).join("");
-  const bg = $("bats"); if (bg && bg._html !== bats) { bg.innerHTML = bats; bg._html = bats; }
+  const bg = $("bats"); if (!onMap && bg && bg._html !== bats) { bg.innerHTML = bats; bg._html = bats; }
   const key = order.map(o => o[0]).join() + follow;   // the leader drawn on top, and whoever you follow above all
   if (key !== g.dataset.order) { g.dataset.order = key; [...order].reverse().forEach(([, c]) => g.appendChild(c.el)); if (follow && cars[follow]) g.appendChild(cars[follow].el); }
-  if (geo && geoRef && $("mapwrap").classList.contains("geo")) {   // the real map: the same cars, in longitude and latitude
+  if (onMap) {   // the real map: the same cars, in longitude and latitude
     const cam = follow && cars[follow] ? follow : order.length ? order[0][0] : null;   // Heli, Road and Driver ride with the car you follow, else the leader
     const season = year();
     const meeting = S.SessionInfo?.Meeting?.Name;
@@ -1596,7 +1620,7 @@ function animateCars(ts) {   // each car: a dot on the racing line, with its tag
       geo.moveCar(n, toGeo(c.x, c.y), {
         team: d.TeamName, season, meeting, colour: colour(d), num: d.RacingNumber || n, tla: d.Tla || n,
         z: n === follow ? 300 : 200 - c.line, cam: n === cam, tyre, compound, lap,
-        pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, pit: c.pit, boxed: !!c.boxed && !red, t: at,   // (race time: the onboard's speed, g and sun)
+        ahead: c.way && !red ? toGeo(c.x + c.way[0], c.y + c.way[1]) : null, pathIndex: red ? null : c.pathIndex, pathMix: c.pathMix, pitting: c.pitting, pit: c.pit, boxed: !!c.boxed && !red, t: at,   // (race time: the onboard's speed, g and sun)
         wet: +((S.WeatherData || {}).Rainfall || 0) > 0
       });
       geo.setLook(n, c.look || "");
@@ -1672,9 +1696,9 @@ function markup(replay) {
     ${replay || !tvSyncOn() ? "" : tvSyncMarkup}
   </section>
   <section class="card next" id="next" hidden>
-    <div class="what"><small>NEXT SESSION</small><b id="nextName"></b><span id="nextWhen"></span></div>
+    <div class="what"><small id="nextLabel">NEXT SESSION</small><b id="nextName"></b><span id="nextWhen"></span></div>
     <div class="count" id="nextCount"></div>
-    <a class="btn" id="nextReplay" hidden></a>
+    <a class="btn primary" id="nextReplay" hidden></a>
   </section>
   <div class="seg wide tsubs" id="tsubs" role="group" aria-label="Panels">${groups.map(([k, l]) => `<button type="button" data-k="${k}" ${k === "flow" ? "hidden" : ""}>${l}</button>`).join("")}</div>
   <div class="tgrid" id="tgrid">
@@ -1705,7 +1729,7 @@ function markup(replay) {
           <div class="driver-camera-info" id="driverCameraInfo" role="group" aria-label="Onboard driver" hidden></div>
           <div class="legend" id="mapLegend" hidden><span><i style="background:#facc15"></i>Yellow flag (flashing)</span></div></div>`)}
       ${panel("p-bests", "track", `<span id="sectorHeading">Fastest sectors</span>
-        <select id="sectorDriver" class="pick" aria-label="Driver for sector times" disabled><option value="">All drivers</option></select>`,
+        <pick-list id="sectorDriver" class="pick" aria-label="Driver for sector times" disabled><option value="">All drivers</option></pick-list>`,
         `<p class="sector-lap" id="sectorLap" hidden></p><div class="bests" id="bests"></div>`)}
       ${panel("p-champ", "more", `<span>Live championship</span><span class="seg" id="champTabs"><button type="button" data-k="d" aria-pressed="true">Drivers</button><button type="button" data-k="t" aria-pressed="false">Teams</button></span>`,
         `<ol class="champ" id="champ"></ol>`)}
@@ -1913,7 +1937,7 @@ export function mountTiming(el, { replay = null, app = null, openFlow = false } 
   S = {}; live.clear(); lapLog.length = 0; for (const k in pitLog) delete pitLog[k];
   Object.assign(R, { t: 0, start: 0, end: 0, playing: false, data: null, last: 0, dirty: false });
   towerRows = {}; towerHead = ""; radioSeen = null; rcSeen = null; radioKey = ""; radioWho = ""; playingSrc = null;
-  circuit = null; circuitKey = null; pitLane = null; trackLen = []; placeFor = ""; place = null; rainChance = null;
+  circuit = null; circuitKey = null; pitLane = null; trackLen = []; line = null; placeFor = ""; place = null; rainChance = null;
   geo = null; geoMaking = null; geoRef = null; geoRefP = null; geoKey = ""; inv = null; secCut = null; cornerLabels = [];
   mapView = store.get("f1.mapview", "3d"); canRide = false;
   champKey = ""; posKey = ""; fKey = ""; penCache = { key: null, v: null }; secKey = ""; flagKey = ""; nextKey = "";

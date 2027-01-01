@@ -50,7 +50,8 @@ function noise(w, h, cells, octaves, rnd) {
 }
 
 // ---------- textures, all drawn here ----------
-function textures(T, size) {
+const breathe = () => new Promise(done => setTimeout(done));   // (lets the page draw and answer taps between two pieces of work)
+async function textures(T, size) {
   const made = [];
   const tex = (canvas, { srgb = true, wrapS = true, wrapT = true } = {}) => {
     const t = new T.CanvasTexture(canvas);
@@ -73,7 +74,9 @@ function textures(T, size) {
 
   // asphalt across the whole track (u: one edge to the other, 14 m; v: 14 m along): stones, a rubbered racing line in the
   // middle with tyre streaks, a painted white line at each edge
-  const blot = noise(N, N, 6, 4, rnd), fine = noise(N, N, 96, 2, rnd), streak = noise(N, 8, 220, 1, rnd), wear = noise(N, N, 40, 2, rnd);
+  const blot = noise(N, N, 6, 4, rnd); await breathe();
+  const fine = noise(N, N, 96, 2, rnd); await breathe();
+  const streak = noise(N, 8, 220, 1, rnd), wear = noise(N, N, 40, 2, rnd); await breathe();
   const aHeight = new Float32Array(N * N), aRough = [];
   const asphalt = pixels(N, N, (i, x, y) => {
     const u = x / N, stone = rnd(), lit = stone > .93 ? .07 : stone < .05 ? -.05 : 0;
@@ -86,11 +89,15 @@ function textures(T, size) {
     aRough[i] = line ? .55 : .92 - rubber * .2;
     return [v * 255 * 1.02, v * 255, v * 255 * .97];   // (a touch warm: the sky's own blue comes in from the light)
   });
+  await breathe();
   const asphaltRough = pixels(N, N, i => [255, aRough[i] * 255, 255]);
+  await breathe();
   const asphaltNormal = normalFrom(aHeight, N, N, 2.2);
 
+  await breathe();
   // the painted verge outside the white line (permanent circuits): green on asphalt, grimy
   const verge = pixels(N / 2, N / 2, (i, x, y) => { const n = fine[(y * 2) * N + x * 2], v = .5 + (n - .5) * .3; return [44 * v * 1.4, 112 * v * 1.4, 64 * v * 1.4]; });
+  await breathe();
   // a kerb: one red and one white block (2 m along), ridged across
   const kerbH = new Float32Array(256 * 64);
   const kerb = pixels(256, 64, (i, x, y) => {
@@ -100,13 +107,16 @@ function textures(T, size) {
     return red ? [205 * dirt, 32 * dirt, 40 * dirt] : [238 * dirt, 238 * dirt, 234 * dirt];
   });
   const kerbNormal = normalFrom(kerbH, 256, 64, 3);
+  await breathe();
   const grassBase = noise(256, 256, 8, 4, rnd), grassFine = noise(256, 256, 64, 2, rnd);
   const grass = (desert) => pixels(256, 256, i => {
     const v = .75 + (grassBase[i] - .5) * .4 + (grassFine[i] - .5) * .3;
     return desert ? [196 * v, 168 * v, 124 * v] : [70 * v, 108 * v, 52 * v];
   });
+  await breathe();
   const gravel = pixels(256, 256, i => { const s = rnd(), v = .8 + (grassFine[i] - .5) * .3 + (s > .8 ? .15 : s < .2 ? -.15 : 0); return [214 * v, 196 * v, 160 * v]; });
 
+  await breathe();
   // the concrete wall's face, 16 m by 1 m: stained concrete with a band of blank hoardings along its top (plain coloured
   // panels: no brands, real or made up)
   const BOARDS = ["#0d2a6b", "#f2f2f2", "#101113", "#c8102e", "#00785c", "#ffffff", "#1b1b1d", "#f36f21"];
@@ -125,6 +135,7 @@ function textures(T, size) {
   // diamond wire mesh (alpha), 24 cm square
   const meshCanvas = pixels(64, 64, (i, x, y) => { const a = Math.abs(((x + y) % 32) - 16) < 1.6 || Math.abs(((x - y + 64) % 32) - 16) < 1.6; return [190, 192, 196, a ? 255 : 0]; });
   const fence = tex(meshCanvas);
+  await breathe();
   // a grandstand: rows of seats and people
   const crowdCanvas = canvas(512, 256), cx = crowdCanvas.getContext("2d");
   cx.fillStyle = "#30333b"; cx.fillRect(0, 0, 512, 256);
@@ -571,10 +582,21 @@ const FINAL_FRAG = `
     gl_FragColor = vec4(c + (n - .5) * grain, 1.);
   }`;
 
-export async function createOnboard(box) {
-  const [T, { Sky }, { UnrealBloomPass }, model] = await Promise.all([
-    import(THREE), import(addon("objects/Sky.js")), import(addon("postprocessing/UnrealBloomPass.js")), loadModel()]);
+// Everything a 3D view needs that doesn't depend on the screen, fetched and drawn once: three.js, the car, the pictures on the
+// ground and walls, and each circuit's file. js/geomap.js calls warm() once the map is up and cars are on it, so a view opens in
+// well under a second instead of starting to download when it's tapped.
+let kitP = null;
+const packs = {};
+const parts = () => kitP ||= (async () => {
+  const [T, { Sky }, { UnrealBloomPass }, model] = await Promise.all([import(THREE), import(addon("objects/Sky.js")), import(addon("postprocessing/UnrealBloomPass.js")), loadModel()]);
   if (!model) throw new Error("The car model didn't load");
+  return { T, Sky, UnrealBloomPass, model, tx: await textures(T, 1024) };
+})().catch(e => { kitP = null; throw e; });
+const packOf = key => packs[key] ||= fetch(packUrl(key)).then(r => r.ok ? r.json() : null).catch(() => null).then(p => { if (!p) delete packs[key]; return p; });
+export function warm(key) { if (key) packOf(key); parts().catch(() => {}); }
+
+export async function createOnboard(box) {
+  const { T, Sky, UnrealBloomPass, model, tx } = await parts();
   const canvas = document.createElement("canvas"); canvas.className = "onboard"; canvas.hidden = true;
   const tag = document.createElement("div"); tag.className = "obtag"; tag.hidden = true;
   box.append(canvas, tag);
@@ -587,7 +609,6 @@ export async function createOnboard(box) {
   renderer.debug.checkShaderErrors = false;
   const hdr = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
   const type = hdr ? T.HalfFloatType : T.UnsignedByteType;
-  const tx = textures(T, 1024);
   tx.asphalt.anisotropy = tx.asphaltNormal.anisotropy = tx.asphaltRough.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const kit = carKit(T, model, tx);
 
@@ -621,10 +642,11 @@ export async function createOnboard(box) {
   const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quad, quadCam); };
   const bloom = new UnrealBloomPass(new T.Vector2(256, 256), .3, .5, 4);
 
-  let world = null, path = null, circuit = null, place = [0, 0], real = null; const packs = {};
+  let world = null, path = null, circuit = null, place = [0, 0], real = null;
   Object.assign(box._onboard, { renderer, scene, camera, sceneRT, blurRT }); Object.defineProperty(box._onboard, "world", { get: () => world });
+  let ready = null, building = null; canvas.style.visibility = "hidden";   // (until its first picture)
   const cars = new Map();
-  let scale = 1, w = 0, h = 0;
+  let scale = 1, most = 1, w = 0, h = 0;
   function resize() {
     const cw = box.clientWidth, ch = box.clientHeight; if (!cw || !ch) return;
     const pr = Math.min(devicePixelRatio || 1, 2) * scale;
@@ -657,7 +679,7 @@ export async function createOnboard(box) {
     if (f < .5) {   // the sun
       sunDir.set(...s.dir);
       sun.color.setRGB(1, .82 + .16 * low, .62 + .33 * low); sun.intensity = (wet ? 1.1 : 3.9) * (.25 + .75 * low);
-      hemi.color.set(wet ? 0x9aa3ad : 0xbcd3f0); hemi.groundColor.set(world?.desert ? 0x8a7656 : 0x4e5a3a); hemi.intensity = wet ? .8 : .55 + .4 * (1 - low);
+      hemi.color.set(wet ? 0x9aa3ad : 0xbcd3f0); hemi.groundColor.set(world?.desert ? 0x8a7656 : 0x4e5a3a); hemi.intensity = (wet ? .8 : .55 + .4 * (1 - low)) + 4.5 * (1 - smooth(6, 24, s.alt));   // (a low sun only grazes the road: the sky lights it, or a race that starts at sunset is nearly black)
     } else {        // floodlights: overhead, a little to one side, with what's left of the sky
       sunDir.set(.25, 1, .18).normalize();
       sun.color.set(0xeef2ff); sun.intensity = wet ? 1.8 : 2.3;
@@ -698,9 +720,11 @@ export async function createOnboard(box) {
     });
     let own = null;
     const rig = list.find(d => d.own)?.rig, chase = !!rig?.chase;   // chase: Road or Heli, the camera behind or above the car
-    const on = new Set();
+    const on = new Set(), me = list.find(d => d.own) || list[0]; let fresh = 0;
+    if (list.some(d => !cars.has(d.n))) list = [...list].sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
     for (const d of list) {
       let c = cars.get(d.n);
+      if (!c && fresh++ >= 2) continue;   // two new cars a frame, the nearest first: all 22 at once was a long stall
       if (!c) { c = kit.make(); cars.set(d.n, c); scene.add(c.root); }
       kit.dress(c, d); on.add(d.n);
       c.root.visible = true;
@@ -716,7 +740,7 @@ export async function createOnboard(box) {
       for (const m of c.detail) m.visible = !!d.own && !chase;
       if (c.screen && kit.lcd) { if (d.own) kit.lcd.update(d); c.screen.material = d.own ? kit.lcd.material : kit.mats.screen; }
       if (d.own) {
-        own = c;
+        own = c; c.hx = d.hx; c.hy = d.hy;
         // the body on its springs: roll and pitch, and the chassis' judder (stronger with speed); the camera rides on it
         const b = d.body || {}, shake = (b.shake || 0) / 1.4;
         jolt = jolt.map(j => j * .5 + (Math.random() * 2 - 1) * .5 * shake);
@@ -732,6 +756,11 @@ export async function createOnboard(box) {
     const mount = chase ? own.root : own.sprung;   // a chase camera doesn't roll with the body
     if (camera.parent !== mount) mount.add(camera);
     eye.set(from[0], from[2], -from[1]); aim.set(to[0], to[2], -to[1]);
+    if (chase) {   // it follows the car round a corner a moment later, so the car is seen turning in
+      const yaw = Math.atan2(own.hy, own.hx), gone = own.swungAt == null || t == null ? 9e9 : t - own.swungAt, turn = a => Math.atan2(Math.sin(a), Math.cos(a));
+      own.swing = gone >= 0 && gone < 400 ? own.swing + turn(yaw - own.swing) * (1 - Math.exp(-gone / 180)) : yaw; own.swungAt = t;
+      const lag = clamp(turn(own.swing - yaw), -.16, .16); eye.applyAxisAngle(up, lag); aim.applyAxisAngle(up, lag);
+    }
     camera.position.copy(eye); camera.quaternion.setFromRotationMatrix(look.lookAt(eye, aim, up));
     camera.fov = fov; camera.updateProjectionMatrix();
     scene.updateMatrixWorld();
@@ -739,6 +768,16 @@ export async function createOnboard(box) {
     const reach = chase && from[2] > 10 ? 70 : 24;   // from the helicopter: shadows over more of the ground
     if (sun.shadow.camera.right !== reach) { Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: reach * 6 + 150 }); sun.shadow.camera.updateProjectionMatrix(); }
     own.root.getWorldPosition(p3); world?.seen?.value.set(p3.x, p3.y + .6, p3.z, reach > 24 ? 13 : 0); sun.target.position.copy(p3); sun.position.copy(p3).addScaledVector(sunDir, 150); sun.target.updateMatrixWorld();
+
+    // the first time in a new world: its shaders are built in the background, with the map still showing, instead of in one freeze
+    if (ready !== world) {
+      if (building !== world) {
+        const w0 = building = world; renderer.setRenderTarget(sceneRT);
+        renderer.compileAsync(scene, camera).catch(() => {}).then(() => { if (world === w0) { ready = w0; frames = 0; since = performance.now(); } });
+      }
+      return;
+    }
+    canvas.style.visibility = "";
 
     // draw: the scene (multisampled, with depth), the motion blur, bloom, then the lens to the screen
     renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
@@ -799,7 +838,9 @@ export async function createOnboard(box) {
     const now = performance.now();
     if (!box._onboard.hold && ++frames >= 45) {   // (hold: a fixed size, for screenshots)
       const ms = (now - since) / frames; frames = 0; since = now;
-      const next = ms > 25 ? Math.max(.5, scale - .12) : ms < 15 ? Math.min(1, scale + .06) : scale;
+      // (17.5: a 60 Hz screen never shows one sooner than 16.7. The size that proved too much isn't tried again, or it would go back and forth)
+      if (ms > 25 && scale > .5) most = Math.max(.5, scale - .06);
+      const next = ms > 25 ? Math.max(.5, scale - .12) : ms < 17.5 ? Math.min(most, scale + .06) : scale;
       if (next !== scale) { scale = next; resize(); }
     }
   }
@@ -813,7 +854,7 @@ export async function createOnboard(box) {
       const key = [P.length, P[0], name, pit?.lane?.length, pit?.road?.length, raw?.key].join();
       if (key === circuit) return;
       circuit = key; place = origin || place;
-      const pack = raw?.key ? await (packs[raw.key] ||= fetch(packUrl(raw.key)).then(r => r.ok ? r.json() : null).catch(() => null)) : null;
+      const pack = raw?.key ? await packOf(raw.key) : null;
       if (key !== circuit) return;   // another circuit was picked meanwhile
       if (pack && real === raw.key) return;   // (only the pit lane arrived: the real one is drawn already)
       if (world) { scene.remove(world.group); world.dispose(); }
@@ -825,7 +866,7 @@ export async function createOnboard(box) {
       lit = "";
     },
     frame,
-    show(on) { canvas.hidden = !on; if (!on) { tag.hidden = true; hideTags(); prevVP = null; lastT = null; } else resize(); },
+    show(on) { canvas.hidden = !on; if (!on) { tag.hidden = true; hideTags(); prevVP = null; lastT = null; } else { frames = 0; since = performance.now(); resize(); } },
     destroy() {
       ro.disconnect(); world?.dispose(); tx.dispose(); env?.dispose(); pmrem.dispose(); sceneRT.dispose(); blurRT.dispose(); bloom.dispose();
       renderer.dispose(); canvas.remove(); tag.remove(); for (const e of tags.values()) e.remove();

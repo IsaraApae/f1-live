@@ -141,7 +141,7 @@ export default {
       const rounds = doneRounds(), sess = S.round ? S.round.sessions.filter(over) : [];
       const side = k => {
         const P = S.pack, num = S[k], d = P && P.drivers.get(num), lapPick = k === "a" ? S.lapA : S.lapB, K = k.toUpperCase();
-        if (!P) return `<div class="bt-who ${k}"><span class="face"></span><div class="sel"><select class="pick" disabled><option>Loading drivers…</option></select><select class="pick" disabled><option>Lap</option></select></div></div>`;
+        if (!P) return `<div class="bt-who ${k}"><span class="face"></span><div class="sel"><pick-list class="pick" disabled><option>Loading drivers…</option></pick-list><pick-list class="pick" disabled><option>Lap</option></pick-list></div></div>`;
         const opts = P.order.map(n => { const x = P.drivers.get(n), b = P.best[n];
           return `<option value="${esc(n)}" style="color:${esc(x.colour)}"${n === num ? " selected" : ""}>${esc(`${x.tla} · ${x.name}${b ? "" : " (no timed lap)"}`)}</option>`; }).join("");
         const best = P.best[num], laps = P.laps[num] || [];
@@ -151,17 +151,17 @@ export default {
           <span class="face bt-face">${d && d.HeadshotUrl ? `<img src="${esc(S.year >= new Date().getFullYear() ? photo(d, 96, S.year) : d.HeadshotUrl)}" data-f="${esc(d.HeadshotUrl)}" alt=""
             onerror="if(this.dataset.f){this.src=this.dataset.f;this.dataset.f=''}else this.remove()">` : ""}</span>
           <div class="sel">
-            <select class="pick bt-drv" data-k="${k}" aria-label="Driver ${K}">${opts}</select>
-            <select class="pick bt-lap" data-k="lap${K}" aria-label="Lap for driver ${K}">${lapOpts}</select>
+            <pick-list class="pick bt-drv" data-k="${k}" aria-label="Driver ${K}">${opts}</pick-list>
+            <pick-list class="pick bt-lap" data-k="lap${K}" aria-label="Lap for driver ${K}">${lapOpts}</pick-list>
           </div>
         </div>`;
       };
       return `<div class="bt-where">
-          <label class="bt-f y"><span>Season</span><select class="pick" data-k="year">${years.map(y => `<option value="${y}"${y === S.year ? " selected" : ""}>${y}</option>`).join("")}</select></label>
-          <label class="bt-f r"><span>Weekend</span><select class="pick" data-k="round"${rounds.length ? "" : " disabled"}>${rounds.length ? rounds.map(r =>
-            `<option value="${r.round}"${r === S.round ? " selected" : ""}>${esc(`R${r.round} · ${r.name.replace(/ Grand Prix$/, " GP")}`)}</option>`).join("") : "<option>No finished weekends yet</option>"}</select></label>
-          <label class="bt-f s"><span>Session</span><select class="pick" data-k="sess"${sess.length ? "" : " disabled"}>${sess.map(s =>
-            `<option value="${s.key}"${s === S.sess ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+          <label class="bt-f y"><span>Season</span><pick-list class="pick" data-k="year">${years.map(y => `<option value="${y}"${y === S.year ? " selected" : ""}>${y}</option>`).join("")}</pick-list></label>
+          <label class="bt-f r"><span>Weekend</span><pick-list class="pick" data-k="round"${rounds.length ? "" : " disabled"}>${rounds.length ? rounds.map(r =>
+            `<option value="${r.round}"${r === S.round ? " selected" : ""}>${esc(`R${r.round} · ${r.name.replace(/ Grand Prix$/, " GP")}`)}</option>`).join("") : "<option>No finished weekends yet</option>"}</pick-list></label>
+          <label class="bt-f s"><span>Session</span><pick-list class="pick" data-k="sess"${sess.length ? "" : " disabled"}>${sess.map(s =>
+            `<option value="${s.key}"${s === S.sess ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</pick-list></label>
         </div>
         <div class="bt-duel">
           ${side("a")}

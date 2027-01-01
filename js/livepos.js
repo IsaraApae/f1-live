@@ -75,3 +75,34 @@ export function liveTracker() {
     ends
   };
 }
+
+// The line the cars drive. The outline's points are unevenly apart (2 m, then 12 m; some twice, and the lap's end can run past its
+// start) and most circuits' have no times, or rough ones: with the same time for each, along straight lines, a car kept slowing and
+// jumping ahead and turned in steps, which up close, with the camera on it, looked like lag. So: the doubled points left out, the
+// pace evened out over the points nearby (about a second of a lap), and a smooth curve through them at that pace.
+// -> at: every outline point's share of the lap; and for the line's own points: P, i (which outline point), t, pace, way (direction)
+export function drivingLine(all, times) {
+  const N = all.length; if (N < 30) return null;
+  const far = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), mean = all.reduce((s, p, i) => s + (i ? far(all[i - 1], p) : 0), 0) / N;
+  const on = (a, b, c) => (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) > 0;   // (not doubling back)
+  const I = [0];
+  for (let i = 1; i < N; i++) { const a = all[I.at(-1)], b = I.length > 1 && all[I.at(-2)]; if (far(a, all[i]) > mean * .45 && (!b || on(b, a, all[i]))) I.push(i); }
+  while (I.length > 30 && (far(all[I.at(-1)], all[0]) < mean * .45 || !on(all[I.at(-2)], all[I.at(-1)], all[0]))) I.pop();
+  const P = I.map(i => all[i]), n = P.length, k = i => (i % n + n) % n, near = 6;
+  const size = P.map((p, i) => far(p, P[k(i + 1)]));
+  if (n < 30 || size[n - 1] > 12 * mean) return null;   // (not a loop)
+  const lap = times[N - 1] - times[0], took = I.map((x, i) => i < n - 1 ? Math.max(0, times[I[i + 1]] - times[x]) : lap * size[i] / (mean * N));
+  const even = v => v.map((_, i) => { let s = 0, w = 0; for (let j = -near; j <= near; j++) { const q = near + 1 - Math.abs(j); s += q * v[k(i + j)]; w += q; } return s / w; });
+  const S = even(size), D = even(took), pace = even(S.map((x, i) => x / (D[i] || 1e-9)));
+  const t = [0]; for (let i = 0; i < n; i++) t.push(t[i] + size[i] * 2 / (pace[i] + pace[k(i + 1)]));
+  const whole = t.pop(); for (let i = 0; i < n; i++) { t[i] /= whole; pace[i] *= whole; }
+  let way = P.map((_, i) => { const a = P[k(i - 1)], b = P[k(i + 1)], L = far(a, b) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; });
+  way = way.map((w, i) => { const a = way[k(i - 1)], b = way[k(i + 1)], x = a[0] + 2 * w[0] + b[0], y = a[1] + 2 * w[1] + b[1], L = Math.hypot(x, y) || 1; return [x / L, y / L]; });
+  const at = all.map(() => 0); I.forEach((x, i) => { const y = i < n - 1 ? I[i + 1] : N, e = i < n - 1 ? t[i + 1] : 1; for (let j = x; j < y; j++) at[j] = t[i] + (e - t[i]) * (j - x) / (y - x); });
+  return { at, P, i: I, t, pace, way, end: N };
+}
+// a smooth curve from p to q, leaving along v and arriving along w: the point a share u of the way
+export const curve = (p, q, v, w, m, n, u) => {
+  const u2 = u * u, u3 = u2 * u, c = 3 * u2 - 2 * u3, b = (u3 - 2 * u2 + u) * m, d = (u3 - u2) * n;
+  return [p[0] * (1 - c) + q[0] * c + v[0] * b + w[0] * d, p[1] * (1 - c) + q[1] * c + v[1] * b + w[1] * d];
+};

@@ -70,6 +70,23 @@ if (shell) { const cached = new Set([...shell[1].matchAll(/"([^"]+)"/g)].map(m =
   if (worst > 0.001 || back) problems.push(`js/livepos.js: ${(worst * 100).toFixed(2)}% of a lap off, ${back} frames backwards (want under 0.1%, none)`);
 }
 
+// the cars' driving line (js/livepos.js): an oval whose points are unevenly apart, one twice and the last past the first, driven at an
+// even pace and on the oval (each point used to get the same time, so cars kept slowing and jumping ahead)
+{
+  const { drivingLine, curve } = await import(new URL("../js/livepos.js", import.meta.url));
+  const on = a => [300 * Math.cos(a), 200 * Math.sin(a)], all = [];
+  for (let i = 0, a = 0; a < 2 * Math.PI + .01; a += i++ % 2 ? .035 : .008) { all.push(on(a)); if (i === 40) all.push(on(a)); }
+  const l = drivingLine(all, all.map((_, i) => i)), n = l.t.length, steps = [];
+  let was = null, off = 0;
+  for (let i = 0; i < n; i++) for (let u = 0; u < 1; u += .1) {
+    const j = (i + 1) % n, span = (j ? l.t[j] : 1) - l.t[i], p = curve(l.P[i], l.P[j], l.way[i], l.way[j], l.pace[i] * span, l.pace[j] * span, u);
+    off = Math.max(off, Math.abs(Math.hypot(p[0] / 300, p[1] / 200) - 1) * 200);
+    if (was) steps.push(Math.hypot(p[0] - was[0], p[1] - was[1]) / (span * .1)); was = u > .85 ? null : p;
+  }
+  const spread = Math.max(...steps) / Math.min(...steps);
+  if (l.at.length !== all.length || l.at.some((t, i) => i && t < l.at[i - 1]) || off > .5 || spread > 1.6) problems.push(`js/livepos.js: the driving line is ${off.toFixed(2)} m off, its pace varies ${spread.toFixed(2)} times (want under 0.5 and 1.6)`);
+}
+
 // TV sync should hold the entire feed, including the first snapshot, and catch up in order.
 {
   const { createTvSync, MAX_DELAY } = await import(new URL("../js/tv-sync.js", import.meta.url));

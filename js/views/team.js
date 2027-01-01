@@ -15,7 +15,7 @@ export default {
     el.innerHTML = loading();
     year = year || await latestYear().catch(() => NOW);
     if (!el.isConnected) return;
-    app.setTools(yearPick(year)).querySelector("select").addEventListener("change", e => app.go(teamHref(id, +e.target.value)));
+    app.setTools(yearPick(year)).querySelector("pick-list").addEventListener("change", e => app.go(teamHref(id, +e.target.value)));
 
     const resP = results(year), calP = season(year).catch(() => null);
     resP.catch(() => {});   // handled where it's awaited; this page may leave before then

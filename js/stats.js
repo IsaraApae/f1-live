@@ -16,8 +16,8 @@ const PAST = { red_bull: "#3671c6", ferrari: "#e8002d", mercedes: "#27f4d2", mcl
 export const parseId = p => { const m = /^(.+?)--(\d{4})$/.exec(p || ""); return m ? [m[1], +m[2]] : [p, null]; };
 export const driverHref = (id, y) => `#/driver/${id}${y && y !== NOW ? `--${y}` : ""}`;
 export const teamHref = (id, y) => `#/team/${id}${y && y !== NOW ? `--${y}` : ""}`;
-export const yearPick = y => `<select class="pick st-year" aria-label="Season">${Array.from({ length: NOW - FIRST + 1 }, (_, i) => NOW - i)
-  .map(v => `<option value="${v}"${v === y ? " selected" : ""}>${v}</option>`).join("")}</select>`;
+export const yearPick = y => `<pick-list class="pick st-year" aria-label="Season">${Array.from({ length: NOW - FIRST + 1 }, (_, i) => NOW - i)
+  .map(v => `<option value="${v}"${v === y ? " selected" : ""}>${v}</option>`).join("")}</pick-list>`;
 
 export const pts = v => Number.isInteger(v) ? String(v) : v.toFixed(1);
 export const ptsWord = v => `${pts(v)} pt${v === 1 ? "" : "s"}`;
