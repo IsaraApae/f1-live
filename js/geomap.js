@@ -15,7 +15,8 @@ const SECTOR_COLOURS = ["#ff3b5c", "#3b9eff", "#ffd60a"];
 const RIDES = {
   // Heli and Road are drawn by the same renderer as the Driver view (js/onboard.js), so the three look alike: chase, the
   // camera behind or above the car instead of in it
-  heli: { from: [-31, -10, 27], to: [15, 0, 0], onboard: true, chase: true },               // a helicopter high above and behind
+  // a TV helicopter: behind and above, low enough for the horizon, the trees and the stands to be in the picture as in the other two
+  heli: { from: [-14, -4.5, 9], to: [14, 0, .4], fov: 46, onboard: true, chase: true, high: true },
   road: { from: [-7, 0, 3.2], to: [6, 0, 0], fov: 42, onboard: true, chase: true },         // above and behind, looking down on the car (a chase camera)
   // the broadcast onboard (T-cam): on the airbox just above and behind the helmet, looking down over the halo, so the helmet,
   // wheel, halo, mirrors and front tyres frame the road as on TV, 14° down. hfov: as wide across as a 16:9 onboard (vertical FOV
