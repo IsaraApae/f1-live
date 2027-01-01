@@ -765,7 +765,7 @@ export async function createOnboard(box) {
     camera.fov = fov; camera.updateProjectionMatrix();
     scene.updateMatrixWorld();
     // the shadows: a box about 48 m across around the car, from the sun (or the floodlights)
-    const reach = chase && from[2] > 10 ? 70 : 24;   // from the helicopter: shadows over more of the ground
+    const reach = rig.high ? 44 : 24;   // from the helicopter: shadows over more of the ground
     if (sun.shadow.camera.right !== reach) { Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: reach * 6 + 150 }); sun.shadow.camera.updateProjectionMatrix(); }
     own.root.getWorldPosition(p3); world?.seen?.value.set(p3.x, p3.y + .6, p3.z, reach > 24 ? 13 : 0); sun.target.position.copy(p3); sun.position.copy(p3).addScaledVector(sunDir, 150); sun.target.updateMatrixWorld();
 
@@ -796,11 +796,11 @@ export async function createOnboard(box) {
 
     if (chase) {   // a tag over every car in sight, pinned to it
       tag.hidden = true;
-      const far = from[2] > 10 ? 400 : 200, seen = new Set(), spots = [];
+      const far = rig.high ? 400 : 200, seen = new Set(), spots = [];
       camera.getWorldPosition(eye);
       for (const d of list) {
         const c = cars.get(d.n); if (!c?.root.visible) continue;
-        c.root.getWorldPosition(p3); const dist = p3.distanceTo(own.root.position), lens = p3.distanceTo(eye); p3.y += 1.25;
+        c.root.getWorldPosition(p3); const dist = p3.distanceTo(own.root.position), lens = p3.distanceTo(eye); p3.y += rig.high ? 2 : 1.25;
         const s = p3.clone().project(camera);
         if (s.z >= 1 || Math.abs(s.x) > 1 || Math.abs(s.y) > 1 || dist > far) continue;
         spots.push({ d, lens, x: (s.x * .5 + .5) * box.clientWidth, y: (-s.y * .5 + .5) * box.clientHeight });
