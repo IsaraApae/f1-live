@@ -106,3 +106,27 @@ export const curve = (p, q, v, w, m, n, u) => {
   const u2 = u * u, u3 = u2 * u, c = 3 * u2 - 2 * u3, b = (u3 - 2 * u2 + u) * m, d = (u3 - u2) * n;
   return [p[0] * (1 - c) + q[0] * c + v[0] * b + w[0] * d, p[1] * (1 - c) + q[1] * c + v[1] * b + w[1] * d];
 };
+
+// Every car drives the same line, so one passing another went straight through it. As two close up (from 11 m, fully by 5.8: a car is
+// 5.6 m long and 2 m wide; any sooner, and the queue into the first corner pushes itself off the road) they move apart to run side by side, and back onto the line once clear. Which of them goes left never
+// changes (by car number), so nobody swaps sides halfway; three together spread out the same way.
+// cars: [{ n, x, y, hx, hy }] in metres, each with the way it points; was: the last answer, gone: seconds of the race since then (a car
+// moves across at 6 m/s at most, so three sorting themselves out don't hop) -> Map n -> how far to its left it runs
+const APART = 2.3, MOST = 5;
+export function sideBySide(cars, was = null, gone = 9) {
+  const ease = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const all = [...cars].sort((a, b) => a.n - b.n), off = all.map(() => 0), pairs = [];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i], b = all[j], dx = b.x - a.x, dy = b.y - a.y;
+    if (dx * dx + dy * dy > 700) continue;
+    const along = Math.abs(dx * a.hx + dy * a.hy), across = Math.abs(dy * a.hx - dx * a.hy);   // (not a car on another piece of track alongside; in a bend the line itself brings the two closer across, so as much again)
+    const need = (APART + Math.min(1.2, across)) * (1 - ease(5.8, 11, along)) * (1 - ease(8, 12, across)) * ease(.3, .7, a.hx * b.hx + a.hy * b.hy);
+    if (need > 0) pairs.push([i, j, need]);
+  }
+  for (let pass = 0; pass < 80 && pairs.length; pass++) for (const [i, j, need] of pairs) {
+    const short = need - (off[i] - off[j]);
+    if (short > 0) { off[i] = Math.min(MOST, off[i] + short / 2); off[j] = Math.max(-MOST, off[j] - short / 2); }
+  }
+  const step = gone >= 0 && gone < 1 ? 6 * gone : Infinity;   // (the replay jumped: straight there)
+  return new Map(all.map((c, i) => { const from = was && was.get(c.n); return [c.n, from == null ? off[i] : from + Math.max(-step, Math.min(step, off[i] - from))]; }));
+}

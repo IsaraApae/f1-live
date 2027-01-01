@@ -1,3 +1,4 @@
+import { sideBySide } from "./livepos.js";
 // The track map on a real map: the circuit where it really is (streets, water, 3D buildings), tilted or seen from above,
 // with every car on it. MapLibre draws it with OpenFreeMap's free tiles (OpenStreetMap data).
 // F1's track coordinates are in 10 cm units and already face north (checked on 2026 Singapore, Austin and Silverstone:
@@ -440,7 +441,7 @@ export async function createMap(el, { dark, onCar }) {
     carsP = carsP || import("./car3d.js").then(m => m.carLayer(ml)).then(c => { car3 = c; if (tm) c.origin([tm.x0, tm.y0]); addCars(); showRide(); }).catch(e => console.warn(e));
   }
   function addCars() { try { if (car3 && !map.getLayer("cars3d")) map.addLayer(car3.layer); } catch (e) {} }
-  let camCar = null, frame = 0, miniKey = "";
+  let camCar = null, frame = 0, miniKey = "", beside = null, besideAt = NaN;
   function drawMini(c) {   // the circuit turned like the map from afar, in a 120 px box
     if (!tm) return;
     const r = -bearing * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r), turn = ([x, y]) => [x * cs - y * sn, x * sn + y * cs];
@@ -469,13 +470,15 @@ export async function createMap(el, { dark, onCar }) {
     frame = 0;
     const c = cars.get(camCar); if (!riding() || !c || !c.at) return;
     for (const o of cars.values()) if (o.at && metresBetween(o.at, c.at) < 400) heading(o);
+    // side by side where they'd otherwise drive through each other (not in the pit lane: there each has its own box)
+    beside = sideBySide([...cars].filter(([, o]) => tm && o.at && o.hx != null && !o.data.pitting && metresBetween(o.at, c.at) < 400).map(([id, o]) => { const [x, y] = toM(o.at); return { n: id, x, y, hx: o.hx, hy: o.hy }; }), beside, (c.data.t - besideAt) / 1000); besideAt = c.data.t;
     const list = [], ux = c.hx || 1, uy = c.hy || 0, k = Math.cos(lat * Math.PI / 180);
     for (const [id, o] of cars) {
       if (!o.at) continue;
       const dx = (o.at[0] - c.at[0]) * M * k, dy = (o.at[1] - c.at[1]) * M, dist = Math.hypot(dx, dy), ahead = dx * ux + dy * uy;
       // tags only for cars in sight: not far off, and from the road or the driver's seat not behind
       o.e.classList.toggle("away", dist > 400 || (viewNow !== "heli" && o !== c && ahead < -2));
-      if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < 0 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
+      if (dist > 400 || (viewNow !== "heli" && o !== c && ahead < -4 && ahead > -16)) continue;   // nor a car right behind, between it and the camera
       const own = o === c && RIDES[viewNow].onboard;   // (the onboard camera sits over its driver's helmet: the pod under the lens isn't drawn)
       let steer = 0;
       if (own && o.data.pathIndex != null) {
@@ -494,7 +497,8 @@ export async function createMap(el, { dark, onCar }) {
       shake(0);
       onb.frame({ fov, t: c.data.t, wet: c.data.wet, list: list.map(d => {
         const [x, y] = toM(d.at), hx = d.hx ?? 1, hy = d.hy ?? 0, L = Math.hypot(hx, hy) || 1;
-        return { ...d, n: d.id, x, y, hx: hx / L, hy: hy / L };
+        const left = beside.get(d.id) || 0;
+        return { ...d, n: d.id, x: x - hy / L * left, y: y + hx / L * left, hx: hx / L, hy: hy / L };
       }) });
       return;
     }

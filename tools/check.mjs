@@ -87,6 +87,19 @@ if (shell) { const cached = new Set([...shell[1].matchAll(/"([^"]+)"/g)].map(m =
   if (l.at.length !== all.length || l.at.some((t, i) => i && t < l.at[i - 1]) || off > .5 || spread > 1.6) problems.push(`js/livepos.js: the driving line is ${off.toFixed(2)} m off, its pace varies ${spread.toFixed(2)} times (want under 0.5 and 1.6)`);
 }
 
+// cars passing (js/livepos.js): one going by another, and three together, never touch, and move across without a jump
+{
+  const { sideBySide } = await import(new URL("../js/livepos.js", import.meta.url));
+  let hits = 0, jump = 0, was = null, wide = 0;
+  for (let t = 0; t < 12; t += 1 / 60) {   // 1 passes 44 at 5 m/s, 16 passes both at 14 m/s (a slow car being lapped)
+    const at = [["1", 30 - 5 * t], ["44", 0], ["16", -60 + 14 * t]], off = sideBySide(at.map(([n, x]) => ({ n, x, y: 0, hx: 1, hy: 0 })), was, 1 / 60);
+    for (const [a, x] of at) for (const [b, y] of at) if (a < b && Math.abs(x - y) < 5.6 && Math.abs(off.get(a) - off.get(b)) < 2) hits++;
+    for (const [n, v] of off) { wide = Math.max(wide, Math.abs(v)); if (was) jump = Math.max(jump, Math.abs(v - was.get(n))); }
+    was = off;
+  }
+  if (hits || jump > .12 || wide > 5) problems.push(`js/livepos.js: passing cars touch in ${hits} frames, move ${jump.toFixed(2)} m in one, ${wide.toFixed(1)} m wide (want 0, under 0.12, 5)`);
+}
+
 // TV sync should hold the entire feed, including the first snapshot, and catch up in order.
 {
   const { createTvSync, MAX_DELAY } = await import(new URL("../js/tv-sync.js", import.meta.url));
