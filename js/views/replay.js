@@ -1,6 +1,6 @@
 // Replay tab: pick any finished session since 2023, then watch it on the timing screen with the analysis panels.
 import { esc, ICONS, fmtRange, skeleton } from "../util.js";
-import { season, allSessions } from "../season.js";
+import { season, allSessions, roundText } from "../season.js";
 import { mountTiming } from "../timing.js";
 
 let pickYear = null;   // the season shown: the one picked, else the newest with a finished session
@@ -39,7 +39,7 @@ export default {
         const rounds = s.rounds.map(r => ({ ...r, done: r.sessions.filter(x => x.key && x.end < t) })).filter(r => r.done.length).reverse();
         box.innerHTML = rounds.length ? rounds.map(r => `<div class="card meet">
             ${r.flag ? `<img class="flag" src="${esc(r.flag)}" alt="" loading="lazy">` : `<span></span>`}
-            <div><b>${esc(r.name)}</b><small>Round ${r.round} · ${esc(r.locality || r.circuit)} · ${fmtRange(r.start, r.end)}</small></div>
+            <div><b>${esc(r.name)}</b><small>${roundText(r)} · ${esc(r.locality || r.circuit)} · ${fmtRange(r.start, r.end)}</small></div>
             <div class="sess">${r.done.map(x => `<a class="btn small ${x.kind === "race" ? "primary" : ""}" href="#/replay/${x.key}">${esc(x.short)}</a>`).join("")}</div></div>`).join("")
           : `<div class="card"><p class="note-line">No finished sessions in ${pickYear} yet.</p></div>`;
         if (pickYear === newest) {

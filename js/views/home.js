@@ -48,21 +48,21 @@ export default {
       $("hHero").innerHTML = `<section class="hero home-hero">
         ${r.circuitImage ? `<img class="trackimg" src="${esc(f1img(r.circuitImage, 520))}" alt="" fetchpriority="high" onerror="this.remove()">` : ""}
         <div>
-          <div class="kicker">Up next · Round ${r.round}${r.sprint ? ` · <span class="badge amber">Sprint weekend</span>` : ""}</div>
+          <div class="kicker">Up next${r.test ? "" : ` · Round ${r.round}`}${r.sprint ? ` · <span class="badge amber">Sprint weekend</span>` : ""}</div>
           <h2>${esc(r.name)}</h2>
           <div class="sub">${esc(n.name)} · ${fmtWhen(n.start)}</div>
           <div class="where">${r.flag ? `<img class="flag" src="${esc(r.flag)}" alt="">` : ""}<span class="dim">${esc(r.circuit)}${r.locality ? ` · ${esc(r.locality)}` : ""}</span></div>
           <div class="hero-wx" id="hWx"></div>
-          <div class="acts"><a class="btn primary" href="#/calendar/${s.year}/${r.round}">Weekend schedule ${ICONS.chevron}</a><a class="btn" href="#/live">${ICONS.live}Live timing</a></div>
+          <div class="acts"><a class="btn primary" href="#/calendar/${s.year}/${r.round}">${r.test ? "Testing" : "Weekend"} schedule ${ICONS.chevron}</a><a class="btn" href="#/live">${ICONS.live}Live timing</a></div>
         </div>
         <div><div class="count" id="hCount">${countdownHtml(n.start - t)}</div><p class="tz">Times in ${esc(tzName())}</p></div>
       </section>`;
-      forecast(r.lat, r.lon).then(f => { const x = forecastFor(f, n.start, n.end); if (el.isConnected && x && $("hWx")) $("hWx").innerHTML = wx(x); }).catch(() => {});
+      if (isFinite(r.lat)) forecast(r.lat, r.lon).then(f => { const x = forecastFor(f, n.start, n.end); if (el.isConnected && x && $("hWx")) $("hWx").innerHTML = wx(x); }).catch(() => {});
       if (below) drawWeekend(r);
     }
     function drawWeekend(r) {   // the next weekend's sessions, in local time
       const t = Date.now();
-      $("hWeekend").innerHTML = `<section class="card"><h2 class="card-h"><span>${esc(r.name.replace(/ Grand Prix$/, " GP"))} weekend</span><a class="more" href="#/calendar/${s.year}/${r.round}">Details ${ICONS.chevron}</a></h2>
+      $("hWeekend").innerHTML = `<section class="card"><h2 class="card-h"><span>${esc(r.name.replace(/ Grand Prix$/, " GP"))}${r.test ? "" : " weekend"}</span><a class="more" href="#/calendar/${s.year}/${r.round}">Details ${ICONS.chevron}</a></h2>
         <div class="sched">${r.sessions.map(x => { const done = x.end < t, now = x.start - 15 * 60000 <= t && t <= x.end + 30 * 60000;
           return `<a class="row ${done ? "done" : ""} ${now ? "now" : ""}" href="${now ? "#/live" : done && x.key ? `#/replay/${x.key}` : `#/calendar/${s.year}/${r.round}`}">
             <span class="k">${esc(x.short)}</span><span class="main"><b>${esc(x.name)}</b><small>${fmtDay(x.start)}</small></span>

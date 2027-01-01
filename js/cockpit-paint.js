@@ -7,8 +7,18 @@ const TEAM = [[/mclaren/, "mclaren"], [/mercedes/, "mercedes"], [/ferrari/, "fer
               [/alpine/, "alpine"], [/williams/, "williams"], [/haas/, "haas"], [/audi/, "audi"], [/cadillac/, "cadillac"]];
 const DARK = "#121317";
 const lum = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255; };
-export function liveryOf({ team, season, colour }) {
-  if (season === 2026) { const name = slug(team), m = TEAM.find(([p]) => p.test(name)); if (m) return LIVERIES[m[1]]; }
+// The liveries were drawn for 2026. A later season keeps a team's until its new one is drawn, unless the team comes in another
+// colour (its timing colour far from 2026's): then plain in that colour, as for a team we've never drawn.
+const OF_2026 = { mclaren: "#f47600", mercedes: "#00d7b6", ferrari: "#ed1131", racingbulls: "#6c98ff", redbull: "#4781d7", astonmartin: "#229971", alpine: "#00a1e8", williams: "#1868db", haas: "#9c9fa2", audi: "#f50537", cadillac: "#909090" };   // (OpenF1's, 2026)
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const drawn = ({ team, season, colour }) => {
+  const m = season >= 2026 && TEAM.find(([p]) => p.test(slug(team))); if (!m) return null;
+  const a = rgb(hex(colour)), b = rgb(OF_2026[m[1]] || hex(colour));
+  return season === 2026 || Math.hypot(...a.map((v, i) => v - b[i])) < 110 ? LIVERIES[m[1]] : null;
+};
+export function liveryOf(d) {
+  const own = drawn(d); if (own) return own;
+  const { colour } = d;
   const base = hex(colour);
   const ink = { c: lum(base) > .55 ? "#111214" : "#ffffff", w: .32, k: .2, r: .2 };
   return { base, nose: ink, fin: ink, halo: DARK, mirrors: base, fwmain: DARK, flap: base, fend: DARK, rend: [base, DARK, .6], rwmain: DARK, rwflap: DARK, rim: "#1c1d20", finish: "gloss",
@@ -148,13 +158,13 @@ export function painter(T, { size = 2048 } = {}) {
   const mates = {};
   // the material for part k of car d, or null for a part every car has alike
   return (k, d) => {
-    const l = liveryOf(d), key = `${slug(d.team)}${d.season === 2026 ? "" : d.colour}`, plain = (c, fin = l.finish) => once(`${k}${c}${fin}`, () => paint(c, fin));
+    const l = liveryOf(d), key = `${slug(d.team)}${drawn(d) ? "" : d.colour}`, plain = (c, fin = l.finish) => once(`${k}${c}${fin}`, () => paint(c, fin));
     switch (k) {
       case "team": case "nose": return body(key, l);
       case "halo": case "mirrors": case "fwmain": case "flap": case "fend": case "rwmain": case "rwflap": return plain(l[k], l[k] === l.base ? l.finish : "gloss");
       case "rend": return once("rend" + key, () => paint(l.rend[0], l.finish === "metal" ? "gloss" : l.finish, m => where(m, "rend" + l.rend[2], { under: { value: new T.Color(l.rend[1]) } }, `if (p.y < ${f(l.rend[2])}) diffuseColor.rgb = under;`)));
       case "helmet": case "visor": {
-        const own = d.season === 2026 && HELMETS[d.tla], h = own || { base: l.base, visor: "#2a3a5a", strip: "#101216", paint: [] };
+        const own = d.season >= 2026 && HELMETS[d.tla], h = own || { base: l.base, visor: "#2a3a5a", strip: "#101216", paint: [] };
         return k === "visor" ? visor(h) : helmet(own ? d.tla : key, h);
       }
       case "hoop": return hoop(l);

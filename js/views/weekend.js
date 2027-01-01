@@ -2,7 +2,7 @@
 // at the circuit, and for finished sessions the results, the track conditions and a link to the replay.
 import { esc, fmtTime, fmtDay, fmtRange, tzName, countdown, countdownHtml, dtagHtml, hex, lapText, ICONS, skeleton, photo, podiumOrder, f1img } from "../util.js";
 import { of1, forecast, forecastFor } from "../api.js";
-import { season } from "../season.js";
+import { season, races, roundText } from "../season.js";
 import { shortName, wxHtml, flagImg } from "../calendar-ui.js";
 
 const TOP = 3;   // drivers shown in each session's results until "Show all"
@@ -71,7 +71,7 @@ export default {
     catch (e) { if (el.isConnected) el.innerHTML = `<div class="card"><p class="note-line">Couldn't load this weekend. Try again in a minute.</p></div>`; return; }
     if (!el.isConnected) return;
     const idx = s.rounds.findIndex(r => r.round === roundNo), r = s.rounds[idx];
-    if (!r) { app.setTitle("Weekend not found"); el.innerHTML = notFound(year, roundNo, s.rounds.length); return; }
+    if (!r) { app.setTitle("Weekend not found"); el.innerHTML = notFound(year, roundNo, races(s.rounds).length); return; }
     app.setTitle(shortName(r.name));
 
     const S = r.sessions;
@@ -148,7 +148,7 @@ export default {
       return `<section class="hero wkd-hero${on ? " is-live" : ""}">
         <div class="wkd-hero-grid">
           <div class="wkd-id">
-            <div class="kicker"><span class="wkd-nw">Round ${r.round} · ${year}</span>${r.sprint ? `<span class="badge amber">Sprint weekend</span>` : ""}</div>
+            <div class="kicker"><span class="wkd-nw">${roundText(r)} · ${year}</span>${r.sprint ? `<span class="badge amber">Sprint weekend</span>` : ""}</div>
             <div class="wkd-where">${flagImg(r)}<h2>${esc(r.name)}</h2></div>
             <p class="sub">${esc(r.circuit)}<br>${esc(r.locality)}${r.country ? `, ${esc(r.country)}` : ""}</p>
             <p class="wkd-dates">${ICONS.calendar}${fmtRange(r.start, r.end)} ${new Date(r.end).getFullYear()}</p>
@@ -266,7 +266,7 @@ export default {
       return `${nav.length ? `<section class="card">
           <h3 class="card-h">More rounds <a class="more" href="#/calendar">Full calendar${ICONS.chevron}</a></h3>
           <div class="rows">${nav.map(([o, lbl]) => `<a class="row wkd-nav" href="#/calendar/${year}/${o.round}">${flagImg(o)}
-            <span class="main"><b>${esc(o.name)}</b><small>${lbl} · Round ${o.round} · ${fmtRange(o.start, o.end)}</small></span>${ICONS.chevron.replace("<svg", `<svg class="chev"`)}</a>`).join("")}</div>
+            <span class="main"><b>${esc(o.name)}</b><small>${lbl} · ${roundText(o)} · ${fmtRange(o.start, o.end)}</small></span>${ICONS.chevron.replace("<svg", `<svg class="chev"`)}</a>`).join("")}</div>
         </section>` : ""}`;
     }
 
