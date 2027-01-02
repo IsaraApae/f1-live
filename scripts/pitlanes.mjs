@@ -10,9 +10,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 const OUT = process.argv[2] || new URL("../pitlanes.json", import.meta.url);
 const API = "https://api.openf1.org/v1";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+let asked = false;
 async function of1(path) {   // OpenF1's free limit is 30 requests a minute: one every 2.1 s
   for (let i = 0; i < 4; i++) {
-    await sleep(2100);
+    if (asked) await sleep(2100);   // (nothing to wait for before the first)
+    asked = true;
     const r = await fetch(`${API}/${path}`, { signal: AbortSignal.timeout(30000) }).catch(() => null);
     if (r && r.ok) return r.json();
     if (r && (r.status === 401 || r.status === 403)) throw new Error(`OpenF1 refused (HTTP ${r.status}): a session is probably live`);

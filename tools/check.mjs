@@ -1,10 +1,11 @@
 // Catches mistakes before publishing: a syntax error in any script, a page missing for a route,
 // or a broken app manifest. Run: node tools/check.mjs   (exit 1 when something is wrong)
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import vm from "node:vm";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -17,12 +18,17 @@ const walk = dir => !existsSync(join(ROOT, dir)) ? [] : readdirSync(join(ROOT, d
 // 1. modules: node --check on a .mjs copy, so .js files parse as ES modules too (imports aren't followed)
 const tmp = mkdtempSync(join(tmpdir(), "f1check-"));
 const modules = ["js", "scripts", "tools"].flatMap(walk);
-modules.forEach((f, i) => {
-  const copy = join(tmp, `m${i}.mjs`);
-  writeFileSync(copy, read(f));
-  try { execFileSync(process.execPath, ["--check", copy], { stdio: "pipe" }); }
-  catch (e) { problems.push(brief(String(e.stderr).split(copy).join(f))); }
-});
+const wrong = [];   // kept in the modules' order, though several are checked at once
+let nextModule = 0;
+await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, async () => {
+  while (nextModule < modules.length) {
+    const i = nextModule++, f = modules[i], copy = join(tmp, `m${i}.mjs`);
+    writeFileSync(copy, read(f));
+    try { await promisify(execFile)(process.execPath, ["--check", copy]); }
+    catch (e) { wrong[i] = brief(String(e.stderr).split(copy).join(f)); }
+  }
+}));
+problems.push(...wrong.filter(Boolean));
 rmSync(tmp, { recursive: true, force: true });
 
 // 2. classic scripts: the service worker and index.html's inline scripts (compiled, not run)
