@@ -2,11 +2,11 @@
 // on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
 import { painter, paintsOf } from "./cockpit-paint.js";
 
-const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";
-const ROOM = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
+const THREE = "https://cdn.jsdelivr.net/npm/three@0.188.0/+esm";
+const ROOM = "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/environments/RoomEnvironment.js/+esm";   // (imports the same three)
 
-const GLTF = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/loaders/GLTFLoader.js/+esm";
-const MESHOPT = "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/libs/meshopt_decoder.module.js/+esm";   // unpacks the car (models/pack-car.mjs)
+const GLTF = "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/loaders/GLTFLoader.js/+esm";
+const MESHOPT = "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/libs/meshopt_decoder.module.js/+esm";   // unpacks the car (models/pack-car.mjs)
 export const WHEEL_DETAIL = new Set(["wheelControls", "wheelHardware"]);
 export const WHEEL_PARTS = new Set(["wheelCarbon", "wheelGrip", "screen", ...WHEEL_DETAIL]);
 

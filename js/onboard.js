@@ -13,7 +13,7 @@ import { painter, paintsOf } from "./cockpit-paint.js";
 import { realWorld, packUrl } from "./trackworld.js";
 import { loadModel, GIVEN, WHEEL_PARTS, WHEEL_DETAIL, driverDisplay } from "./car3d.js";
 
-const CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/";
+const CDN = "https://cdn.jsdelivr.net/npm/three@0.188.0/";
 const THREE = CDN + "+esm", addon = p => CDN + "examples/jsm/" + p + "/+esm";   // (the same three as js/car3d.js)
 
 const ROAD = 7;          // half the track's width (metres)
