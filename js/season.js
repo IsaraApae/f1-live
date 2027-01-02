@@ -16,16 +16,16 @@ export function season(year = new Date().getFullYear()) {
 }
 async function load(year) {
   const ttl = year < new Date().getFullYear() ? 7 * 86400000 : 3 * 3600000;
-  const calendar = jolpica(`${year}.json`, { ttl }).catch(() => null);
+  const calendar = jolpica(`${year}.json`, { ttl, calendar: true }).catch(() => null);
   if (year > new Date().getFullYear() && new Date().getMonth() < 8) {   // next year's calendar isn't out before September: nothing for OpenF1 to add to
     const c = await calendar; if (!c || !c.MRData.RaceTable.Races.length) return { year, rounds: [] };
   }
   // last season's calendar, for the places below: asked for now, alongside this one, not once it's in
-  const lastYear = year >= new Date().getFullYear() ? jolpica(`${year - 1}.json`, { ttl: 7 * 86400000 }).then(j => j.MRData.RaceTable.Races).catch(() => []) : null;
+  const lastYear = year >= new Date().getFullYear() ? jolpica(`${year - 1}.json`, { ttl: 7 * 86400000, calendar: true }).then(j => j.MRData.RaceTable.Races).catch(() => []) : null;
   const [jo, meetings, sessions] = await Promise.all([
     calendar,
-    of1(`meetings?year=${year}`, { ttl }).catch(() => []),
-    of1(`sessions?year=${year}`, { ttl }).catch(() => [])
+    of1(`meetings?year=${year}`, { ttl, calendar: true }).catch(() => []),
+    of1(`sessions?year=${year}`, { ttl, calendar: true }).catch(() => [])
   ]);
   const races = (jo && jo.MRData.RaceTable.Races) || [];
   const on = meetings.filter(m => !m.is_cancelled).sort((a, b) => Date.parse(a.date_start) - Date.parse(b.date_start));

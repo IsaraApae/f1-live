@@ -243,6 +243,13 @@ try {
   if (!(await failed(of1("meetings?year=1"))) || !(await failed(jolpica("2.json")))) problems.push("js/api.js: nothing saved and no source, but no failure");
   if (asked !== before) problems.push("js/api.js: still asking a source that can't be reached");
   if (Date.now() - t0 > 5000) problems.push(`js/api.js: pages waited ${Date.now() - t0} ms for a source that can't be reached`);
+  // the calendar saved with the site (calendar.json) is used while it's fresh, and not once it's older than a saved answer may be
+  const Y = "https://api.openf1.org/v1/meetings?year=", got = [];
+  kept.clear();
+  globalThis.fetch = async u => { got.push(u); return Response.json(u === "calendar.json" ? { [Y + 3]: { t: Date.now() - 500, v: ["site"] }, [Y + 4]: { t: Date.now() - 90000, v: ["site"] } } : ["source"]); };
+  const again = await import(new URL("../js/api.js?again", import.meta.url));
+  const [fresh, old] = [await again.of1("meetings?year=3", { ttl: 60000, calendar: true }), await again.of1("meetings?year=4", { ttl: 60000, calendar: true })];
+  if (fresh[0] !== "site" || old[0] !== "source" || got.join() !== `calendar.json,${Y}4`) problems.push("js/api.js: calendar.json isn't used when fresh, or is when it's old");
   delete globalThis.localStorage; delete globalThis.fetch;
 }
 

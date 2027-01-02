@@ -73,6 +73,7 @@ In the same style as the [Alert Watch](https://github.com/IsaraApae/alert-watch)
 | [Titillium Web](https://fonts.google.com/specimen/Titillium+Web) (SIL Open Font License, in `fonts/`) | The headings' font |
 | [MediaPipe](https://github.com/google-ai-edge/mediapipe) | Cutting 2023's driver photos out of their studio backdrop, in the browser |
 | Publishers' RSS feeds | Headlines (collected by `scripts/news.mjs` when the site is published) |
+| `calendar.json` (built from OpenF1 and Jolpica by `scripts/calendar.mjs` when the site is published) | The season's calendar for a first visit, so the next race shows without waiting for them. Only used while it's under 3 hours old; otherwise the page asks them itself |
 | `pitlanes.json` (built from OpenF1 by `scripts/pitlanes.mjs`) | Every circuit's pit lane for the Live tab: one ordinary stop's path from the circuit's latest race. OpenF1 only answers free requests between sessions, so the Live tab doesn't ask it during one |
 
 OpenF1 allows 30 requests a minute; `js/api.js` queues requests and waits when it's busy. A request that gets no answer in 30 seconds is given up on and treated like a failed one: another try, then the copy saved in the browser if there is one. During a live session OpenF1 refuses free requests; the site then stops asking it for a few minutes, without the "busy" banner (the live timing comes from Formula 1's feed).
