@@ -24,6 +24,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
@@ -36,7 +37,9 @@ jobs:
       # news.json: headlines without a date in their feed keep their first-seen time, and if every feed fails the last list
       # stays up) and every circuit's pit lane for the Live tab (OpenF1 doesn't answer free requests during a session: start
       # from the live copy, add circuits that have had a new race since; the committed pitlanes.json stays if this fails).
-      # The headlines and pit lanes never stop the publish.
+      # Before the pit lanes, as both ask OpenF1: the season's calendar, which a first visit reads from the site (the live
+      # copy's answers stay for any source that doesn't answer; the page ignores them once they're old).
+      # The headlines, calendar and pit lanes never stop the publish.
       - name: Check, collect headlines, update pit lanes
         env:
           SITE: ${{ steps.pages.outputs.base_url }}
@@ -44,7 +47,9 @@ jobs:
           ( curl -fsSL --max-time 20 "$SITE/news.json" -o news.json || rm -f news.json
             node scripts/news.mjs news.json ) > news.log 2>&1 &
           news=$!
-          ( curl -fsSL --max-time 20 "$SITE/pitlanes.json" -o live-pitlanes.json && node -e "JSON.parse(require('fs').readFileSync('live-pitlanes.json'))" && mv live-pitlanes.json pitlanes.json || rm -f live-pitlanes.json
+          ( curl -fsSL --max-time 20 "$SITE/calendar.json" -o calendar.json || rm -f calendar.json
+            timeout 120 node scripts/calendar.mjs calendar.json || echo "::warning::calendar not updated (visitors ask OpenF1 and Jolpica instead)"
+            curl -fsSL --max-time 20 "$SITE/pitlanes.json" -o live-pitlanes.json && node -e "JSON.parse(require('fs').readFileSync('live-pitlanes.json'))" && mv live-pitlanes.json pitlanes.json || rm -f live-pitlanes.json
             timeout 300 node scripts/pitlanes.mjs pitlanes.json ) > pitlanes.log 2>&1 &
           pit=$!
           node --version   # the runner's own Node (no setup step: it saved a few seconds a publish)
@@ -70,7 +75,7 @@ jobs:
           grep -q "${GITHUB_SHA::12}" sw.js
           node tools/stamp.mjs "${GITHUB_SHA::12}"
           rm -rf tools
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9   # v5.0.0 (leaves out .git and .github)
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf   # v5.0.1 (leaves out .git and .github)
         with:
           path: .
       # GitHub's artifact list can lag a moment behind the upload: the deploy then finds "0 artifact(s)" and fails though the

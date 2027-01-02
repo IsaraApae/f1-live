@@ -1,8 +1,8 @@
 // Home: what's on now or next (with a countdown and the forecast), the weekend's sessions, your driver and team,
 // the last race's podium, the championship's top five and the latest headlines.
-import { esc, store, ICONS, fmtWhen, fmtTime, fmtDay, fmtRange, countdownHtml, photo, logoPair, tagVars, skeleton, tzName, ago, fixText, podiumOrder, f1img } from "../util.js";
+import { esc, store, ICONS, fmtWhen, fmtTime, fmtDay, countdownHtml, photo, logoPair, skeleton, tzName, ago, fixText, podiumOrder, f1img } from "../util.js";
 import { jolpica, forecast, forecastFor } from "../api.js";
-import { currentSeason, season, drivers, liveSession, nextSession, allSessions } from "../season.js";
+import { currentSeason, season, drivers, liveSession, nextSession } from "../season.js";
 import { loadNews } from "../news.js";
 
 const wx = f => f ? `<span class="wx">${f.rain != null ? `<span class="rain">${ICONS.rain}${Math.round(f.rain)}% rain</span>` : ""}${f.temp != null ? `<span>${ICONS.temp}${Math.round(f.temp)}°C</span>` : ""}${f.wind != null ? `<span>${ICONS.wind}${Math.round(f.wind)} km/h</span>` : ""}${f.sky && f.sky.label ? `<span>${esc(f.sky.label)}</span>` : ""}</span>` : "";
@@ -69,6 +69,10 @@ export default {
             <span class="end">${now ? `<span class="badge red live">Live</span>` : done ? `<small>Replay</small>` : fmtTime(x.start)}</span></a>`; }).join("")}</div></section>`;
     }
     drawNow();
+    // the card under the hero holds its place from the start, so the cards below it aren't pushed down when the standings come
+    const favs = [store.get("f1.favDriver", null), store.get("f1.favTeam", null)].filter(Boolean).length;
+    const pickFav = `<a class="card pick-fav" href="#/settings"><span class="ico-star">${ICONS.star}</span><div><b>Pick your driver and team</b><small>Their position, points and last result, right here.</small></div>${ICONS.chevron}</a>`;
+    $("hFav").innerHTML = favs ? `<div class="favs">${`<div class="card fav-wait"></div>`.repeat(favs)}</div>` : pickFav;
     timer = setInterval(() => {
       if (next && $("hCount")) { const html = countdownHtml(next.start - Date.now()); if ($("hCount")._html !== html) { $("hCount").innerHTML = html; $("hCount")._html = html; } }
       if (next && Date.now() >= next.start - 15 * 60000) { next = null; drawNow(); }   // it's starting: show it as live
@@ -78,7 +82,7 @@ export default {
     // ---------- the weekend's sessions; your driver and team (picked in Settings), the podium, the standings ----------
     // (the weekend card comes with the drivers, as the cards above it usually do, so it isn't pushed down by them)
     roster.then(() => { below = true; if (el.isConnected && next) drawWeekend(next.round); });
-    Promise.all([standings, roster]).then(async ([[ds, cs, last], list]) => {
+    const cards = Promise.all([standings, roster]).then(async ([[ds, cs, last], list]) => {
       if (!el.isConnected) return;
       const byCode = Object.fromEntries(list.map(d => [d.tla, d]));
       const dl = ds.MRData.StandingsTable.StandingsLists[0] || {}, cl = cs.MRData.StandingsTable.StandingsLists[0] || {};
@@ -104,7 +108,7 @@ export default {
           <div><small>Your team</small><b>${esc(i.team || ft.Constructor.name)}</b><small>${ft.wins !== "0" ? `${esc(ft.wins)} wins` : "Constructors' championship"}</small></div>
           <div class="big"><b>P${esc(ft.position)}</b><small>${esc(ft.points)} pts</small></div></a>`); }
       $("hFav").innerHTML = favHtml.length ? `<div class="favs">${favHtml.join("")}</div>`
-        : `<a class="card pick-fav" href="#/settings"><span class="ico-star">${ICONS.star}</span><div><b>Pick your driver and team</b><small>Their position, points and last result, right here.</small></div>${ICONS.chevron}</a>`;
+        : pickFav;
 
       if (race) {
         const r = raced && raced.rounds.find(x => x.round === +race.round), key = r && (r.sessions.find(x => x.kind === "race") || {}).key;
@@ -121,11 +125,11 @@ export default {
         <div class="rows">${cStand.slice(0, 5).map(x => { const i = teamInfo(x.Constructor.constructorId) || {};
           return `<a class="row" href="#/team/${esc(x.Constructor.constructorId)}" style="--tc:${esc(i.colour || "#777")}"><span class="p">${esc(x.position)}</span><span>${logoPair(i.team || x.Constructor.name, "tl", year)}</span>
             <span class="main"><b>${esc(i.team || x.Constructor.name)}</b></span><span class="end">${esc(x.points)}<small>pts</small></span></a>`; }).join("")}</div></section>`;
-    }).catch(() => { if (el.isConnected) $("hStand").innerHTML = `<div class="card"><p class="note-line">Standings are unavailable right now.</p></div>`; });
+    }).catch(() => { if (el.isConnected && favs) $("hFav").innerHTML = ""; if (el.isConnected) $("hStand").innerHTML = `<div class="card"><p class="note-line">Standings are unavailable right now.</p></div>`; });
 
     // ---------- headlines ----------
-    // (also with the drivers: on a phone they sit under the cards above, so shown sooner they'd only be pushed off the screen)
-    Promise.all([news, roster]).then(([n]) => {
+    // (after the podium and the standings: they sit under those cards, so shown sooner they'd only be pushed down)
+    Promise.all([news, cards]).then(([n]) => {
       if (!el.isConnected) return;
       $("hNews").innerHTML = n && n.items.length ? `<section class="card"><h2 class="card-h"><span>Latest news</span><a class="more" href="#/news">More ${ICONS.chevron}</a></h2>
         <div class="rows">${n.items.slice(0, 6).map(i => `<a class="row hnews-row" href="${esc(i.link)}" target="_blank" rel="noopener"><span class="main"><b>${esc(i.title)}</b><small>${esc(i.source)} · ${ago(i.at)}</small></span>${ICONS.external}</a>`).join("")}</div></section>` : "";

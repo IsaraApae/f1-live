@@ -12,6 +12,13 @@ export const JOLPICA = "https://api.jolpi.ca/ergast/f1";
 export const busy = new EventTarget();
 const say = (source, waiting) => busy.dispatchEvent(new CustomEvent("busy", { detail: { source, waiting } }));
 
+// fetch, given up on when nothing has answered in 30 seconds: a stalled connection then gets the same second try and saved
+// copy as a failed one, instead of holding the page up. Only the wait for an answer is limited, not a long download.
+export function ask(url) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 30000);
+  return fetch(url, { signal: stop.signal }).finally(() => clearTimeout(timer));
+}
+
 const memory = new Map();   // url -> promise of the parsed answer
 function saved(url, ttl) {   // a recent answer kept in the browser, so reopening the site is quick
   if (!ttl) return null;
@@ -19,12 +26,24 @@ function saved(url, ttl) {   // a recent answer kept in the browser, so reopenin
   return null;
 }
 const isEmpty = v => Array.isArray(v) && !v.length;   // "nothing yet" is never kept: the next ask tries again
-function save(url, v) {
+function save(url, v, t = Date.now()) {
   if (isEmpty(v)) return;
-  try { const s = JSON.stringify({ t: Date.now(), v }); if (s.length < 400000) localStorage.setItem("f1c:" + url, s); } catch (e) { clearSaved(); }
+  try { const s = JSON.stringify({ t, v }); if (s.length < 400000) localStorage.setItem("f1c:" + url, s); } catch (e) { clearSaved(); }
 }
 function clearSaved() { try { for (const k of Object.keys(localStorage)) if (k.startsWith("f1c:")) localStorage.removeItem(k); } catch (e) {} }
 export function clearCache() { clearSaved(); try { caches.delete(DATA); } catch (e) {} }   // (Settings: the finished sessions too)
+
+// The season's calendar as the publish job last read it (calendar.json, scripts/calendar.mjs): on a first visit it comes from
+// this site at once, and only while it's as fresh as an answer kept in the browser may be. Missing, old or slow: null, and
+// the source is asked.
+let calendarFile;
+async function published(url, ttl) {
+  calendarFile = calendarFile || Promise.race([fetch("calendar.json").then(r => r.ok ? r.json() : {}), sleep(3000).then(() => ({}))]).catch(() => ({}));
+  const x = (await calendarFile)[url];
+  if (!x || !(Date.now() - x.t < ttl) || isEmpty(x.v)) return null;
+  save(url, x.v, x.t);
+  return x.v;
+}
 
 // OpenF1: one request at a time, at most 3 a second and 28 a minute; "too many" means wait and try again
 // (three together every 1.1 s was tried on 23 Dec 2026: OpenF1 refused 4 of 24, and they took 25 s instead of 9)
@@ -63,7 +82,7 @@ async function getOpenF1(url) {
   for (let i = 0, waited = 0; waited < 120000; i++) {
     if (Date.now() < closedUntil) throw new Error("OpenF1 is closed during a live session");
     await slot();
-    let r; try { r = await fetch(url); } catch (e) { r = null; }
+    let r; try { r = await ask(url); } catch (e) { r = null; }
     if (!r) { if (i) closeOpenF1(60000); await sleep(1500); continue; }
     if (r && r.ok) { say("OpenF1", false); return r.json(); }
     if (r && (r.status === 404 || r.status === 422)) return [];
@@ -96,14 +115,15 @@ async function keepForGood(url, v) {
     const keys = await c.keys(); for (const k of keys.slice(0, Math.max(0, keys.length - 250))) await c.delete(k);   // oldest first
   } catch (e) {}
 }
-// path like "laps?session_key=9999"; ttl (ms) keeps the answer in the browser that long; forever: a finished session's
-export function of1(path, { ttl = 0, forever = false } = {}) {
+// path like "laps?session_key=9999"; ttl (ms) keeps the answer in the browser that long; forever: a finished session's;
+// calendar: the publish job's copy will do
+export function of1(path, { ttl = 0, forever = false, calendar = false } = {}) {
   const url = `${OPENF1}/${path}`;
   if (memory.has(url)) return memory.get(url);
   const kept = saved(url, ttl);
   const p = kept ? Promise.resolve(kept)
     : forever ? stored(url).then(v => v || getOpenF1(url).then(v => { keepForGood(url, v); return v; }))
-    : getOpenF1(url).then(v => { if (ttl) save(url, v); return v; }).catch(e => lastCopy(url, e));
+    : (calendar ? published(url, ttl) : Promise.resolve(null)).then(had => had || getOpenF1(url).then(v => { if (ttl) save(url, v); return v; })).catch(e => lastCopy(url, e));
   memory.set(url, p);
   p.then(v => { if (isEmpty(v)) memory.delete(url); }, () => memory.delete(url));
   if (!ttl) setTimeout(() => memory.delete(url), 5 * 60000);   // live-ish data: ask again later
@@ -114,7 +134,7 @@ const down = {};   // source -> until when it's not asked: it can't be reached, 
 async function getJSON(url, source) {
   for (let i = 0; i < 4; i++) {
     if (Date.now() < (down[source] || 0)) { say(source, false); throw new Error(`${source} can't be reached`); }   // (not "busy" any more: the note would stay up)
-    let r; try { r = await fetch(url); } catch (e) { r = null; }
+    let r; try { r = await ask(url); } catch (e) { r = null; }
     if (!r) { if (i) down[source] = Date.now() + 60000; else await sleep(1500); continue; }
     if (r && r.ok) { say(source, false); return r.json(); }
     if (r && r.status === 404) return null;
@@ -130,11 +150,12 @@ export function jolpica(path, opts) {
   return jolpicaRaw(path, opts).then(v => fixFinal(path, v, { raw: jolpicaRaw, of1 }));
 }
 // Jolpica's answer exactly as it gave it
-function jolpicaRaw(path, { ttl = 10 * 60000 } = {}) {
+function jolpicaRaw(path, { ttl = 10 * 60000, calendar = false } = {}) {
   const url = `${JOLPICA}/${path}${path.includes("?") ? "&" : "?"}limit=100`;
   if (memory.has(url)) return memory.get(url);
   const kept = saved(url, ttl);
-  const p = kept ? Promise.resolve(kept) : getJSON(url, "Jolpica").then(v => { save(url, v); return v; }).catch(e => lastCopy(url, e));
+  const p = kept ? Promise.resolve(kept)
+    : (calendar ? published(url, ttl) : Promise.resolve(null)).then(had => had || getJSON(url, "Jolpica").then(v => { save(url, v); return v; })).catch(e => lastCopy(url, e));
   memory.set(url, p);
   p.catch(() => memory.delete(url));
   setTimeout(() => memory.delete(url), ttl);

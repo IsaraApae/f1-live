@@ -16,14 +16,16 @@ export function season(year = new Date().getFullYear()) {
 }
 async function load(year) {
   const ttl = year < new Date().getFullYear() ? 7 * 86400000 : 3 * 3600000;
-  const calendar = jolpica(`${year}.json`, { ttl }).catch(() => null);
+  const calendar = jolpica(`${year}.json`, { ttl, calendar: true }).catch(() => null);
   if (year > new Date().getFullYear() && new Date().getMonth() < 8) {   // next year's calendar isn't out before September: nothing for OpenF1 to add to
     const c = await calendar; if (!c || !c.MRData.RaceTable.Races.length) return { year, rounds: [] };
   }
+  // last season's calendar, for the places below: asked for now, alongside this one, not once it's in
+  const lastYear = year >= new Date().getFullYear() ? jolpica(`${year - 1}.json`, { ttl: 7 * 86400000, calendar: true }).then(j => j.MRData.RaceTable.Races).catch(() => []) : null;
   const [jo, meetings, sessions] = await Promise.all([
     calendar,
-    of1(`meetings?year=${year}`, { ttl }).catch(() => []),
-    of1(`sessions?year=${year}`, { ttl }).catch(() => [])
+    of1(`meetings?year=${year}`, { ttl, calendar: true }).catch(() => []),
+    of1(`sessions?year=${year}`, { ttl, calendar: true }).catch(() => [])
   ]);
   const races = (jo && jo.MRData.RaceTable.Races) || [];
   const on = meetings.filter(m => !m.is_cancelled).sort((a, b) => Date.parse(a.date_start) - Date.parse(b.date_start));
@@ -54,7 +56,7 @@ async function load(year) {
   // OpenF1 can have a season months before Jolpica (2027: on 1 January, with Jolpica still empty): then its weekends, numbered in order
   // (a circuit's full name and where it is, for the forecast, from last season's calendar; finished seasons don't need it)
   let before = [];
-  if (year >= new Date().getFullYear() && ((!rounds.length && meets.length) || tests.length)) before = await jolpica(`${year - 1}.json`, { ttl: 7 * 86400000 }).then(j => j.MRData.RaceTable.Races).catch(() => []);
+  if (lastYear && ((!rounds.length && meets.length) || tests.length)) before = await lastYear;
   const same = (a, b) => { const k = s => (s || "").normalize("NFD").replace(/[^a-z]/gi, "").toLowerCase(); return k(a) && (k(a).startsWith(k(b)) || k(b).startsWith(k(a))); };
   const placeOf = m => {
     const r = rounds.find(x => x.circuitKey === m.circuit_key); if (r) return r;

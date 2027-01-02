@@ -1,6 +1,5 @@
 // The ride cameras share the Formula F226 adapted in Blender. Three.js draws it in circuit metres
 // on MapLibre's own canvas, so it moves with the timing data and sits behind buildings.
-import { ink } from "./util.js";
 import { painter, paintsOf } from "./cockpit-paint.js";
 
 const THREE = "https://cdn.jsdelivr.net/npm/three@0.187.0/+esm";

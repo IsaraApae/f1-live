@@ -1,7 +1,7 @@
 // Lap battle: pick a session and two drivers, then watch their laps race each other round the circuit (a canvas "film"),
 // compare the telemetry by distance, and save the film as a video to share.
 import { $, $$, esc, clamp, hex, slug, lapText, photo, dtagHtml, skeleton, ICONS } from "../util.js";
-import { openF1Closed, of1 } from "../api.js";
+import { ask, openF1Closed, of1 } from "../api.js";
 import { season, currentSeason, allSessions } from "../season.js";
 import { lapModel, Film, PRE, fmtLap, similar, videoType, startRecording } from "../battle-film.js";
 
@@ -59,7 +59,7 @@ async function telemetry(sk, num, lap, done) {
   const key = `f1c:bt:tel:${sk}:${num}:${lap.n}`, hit = done ? kept(key, 30 * DAY) : null;
   if (hit) return hit;
   const q = `session_key=${sk}&driver_number=${num}&date>=${iso(lap.start - 1500)}&date<=${iso(lap.start + lap.dur * 1000 + 1500)}`;
-  const car = await of1(`car_data?${q}`), loc = await of1(`location?${q}`);
+  const [car, loc] = await Promise.all([of1(`car_data?${q}`), of1(`location?${q}`)]);
   const v = { c: car.map(c => [Date.parse(c.date) - lap.start, c.speed, c.throttle, c.brake, c.n_gear, c.rpm, c.drs]), l: loc.map(p => [Date.parse(p.date) - lap.start, p.x, p.y]) };
   if (done && v.c.length > 50 && v.l.length > 50) keepTel(key, v);
   return v;
@@ -74,7 +74,7 @@ function circuitOf(key, year) {
     if (hit) return hit;
     for (const y of [year, year - 1, year - 2]) {
       try {
-        const r = await fetch(`https://api.multiviewer.app/api/v1/circuits/${key}/${y}`);
+        const r = await ask(`https://api.multiviewer.app/api/v1/circuits/${key}/${y}`);
         if (!r.ok) continue;
         const c = await r.json();
         if (!c || !c.x || c.x.length < 20) continue;
