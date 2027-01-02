@@ -295,6 +295,7 @@ img[src$="#invert"], img.inv { filter: brightness(0) invert(1); }
 .live-card small { color: var(--dim); font-weight: 600; }
 @media (max-width: 560px) { .live-card { grid-template-columns: minmax(0, 1fr); } .live-card .btn { justify-self: start; } }
 .favs { display: grid; gap: 12px; }
+.fav-wait { height: 94px; }   /* the place of a .fav card until the standings are in */
 .pick-fav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; }
 .pick-fav b { display: block; font-weight: 900; } .pick-fav small { color: var(--dim); font-weight: 600; }
 .pick-fav > svg { width: 20px; height: 20px; fill: var(--dim); }
