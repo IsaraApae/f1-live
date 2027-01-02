@@ -12,6 +12,13 @@ export const JOLPICA = "https://api.jolpi.ca/ergast/f1";
 export const busy = new EventTarget();
 const say = (source, waiting) => busy.dispatchEvent(new CustomEvent("busy", { detail: { source, waiting } }));
 
+// fetch, given up on when nothing has answered in 30 seconds: a stalled connection then gets the same second try and saved
+// copy as a failed one, instead of holding the page up. Only the wait for an answer is limited, not a long download.
+export function ask(url) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 30000);
+  return fetch(url, { signal: stop.signal }).finally(() => clearTimeout(timer));
+}
+
 const memory = new Map();   // url -> promise of the parsed answer
 function saved(url, ttl) {   // a recent answer kept in the browser, so reopening the site is quick
   if (!ttl) return null;
@@ -63,7 +70,7 @@ async function getOpenF1(url) {
   for (let i = 0, waited = 0; waited < 120000; i++) {
     if (Date.now() < closedUntil) throw new Error("OpenF1 is closed during a live session");
     await slot();
-    let r; try { r = await fetch(url); } catch (e) { r = null; }
+    let r; try { r = await ask(url); } catch (e) { r = null; }
     if (!r) { if (i) closeOpenF1(60000); await sleep(1500); continue; }
     if (r && r.ok) { say("OpenF1", false); return r.json(); }
     if (r && (r.status === 404 || r.status === 422)) return [];
@@ -114,7 +121,7 @@ const down = {};   // source -> until when it's not asked: it can't be reached, 
 async function getJSON(url, source) {
   for (let i = 0; i < 4; i++) {
     if (Date.now() < (down[source] || 0)) { say(source, false); throw new Error(`${source} can't be reached`); }   // (not "busy" any more: the note would stay up)
-    let r; try { r = await fetch(url); } catch (e) { r = null; }
+    let r; try { r = await ask(url); } catch (e) { r = null; }
     if (!r) { if (i) down[source] = Date.now() + 60000; else await sleep(1500); continue; }
     if (r && r.ok) { say(source, false); return r.json(); }
     if (r && r.status === 404) return null;

@@ -1,11 +1,11 @@
 // The timing screen, used by the Live tab and by replays: live from Formula 1's own feed (the browser connects straight to it),
 // or any past session rebuilt from OpenF1 in the live feed's shapes. Only one is on screen at a time.
-import { esc, hex, store, sleep, photo as photoOf, teamLogo as logoOf, ink, tagVars, slug, TYRES, tyreIcon as compoundIcon, lapText, ICONS, countdownHtml, fmtWhen, SHORT } from "./util.js";
+import { esc, hex, store, photo as photoOf, teamLogo as logoOf, ink, tagVars, slug, TYRES, tyreIcon as compoundIcon, lapText, ICONS, countdownHtml, fmtWhen, SHORT } from "./util.js";
 import { liveTracker, drivingLine, curve } from "./livepos.js";
 import { createTvSync, MAX_DELAY } from "./tv-sync.js";
 import { liveLapHistory } from "./lap-timing.js";
 import { raceFlowData, raceFlowMarkup, mountRaceFlow } from "./race-flow.js";
-import { of1, jolpica, forecast, forecastFor } from "./api.js";
+import { ask, of1, jolpica, forecast, forecastFor } from "./api.js";
 import { currentSeason, season as seasonOf, allSessions } from "./season.js";
 import * as A from "./analysis.js";
 import * as G from "./geomap.js";
@@ -1190,7 +1190,7 @@ async function loadCircuit() {
   if (!key || key === circuitKey) return;
   circuitKey = key; circuit = null; pitLane = null; $("map").innerHTML = ""; resetCars();
   for (const y of [year(), year() - 1, year() - 2]) {
-    try { const r = await fetch(`https://api.multiviewer.app/api/v1/circuits/${key}/${y}`); if (r.ok) { circuit = await r.json(); break; } } catch (e) {}
+    try { const r = await ask(`https://api.multiviewer.app/api/v1/circuits/${key}/${y}`); if (r.ok) { circuit = await r.json(); break; } } catch (e) {}
   }
   if (key !== circuitKey || mode === "off") return;
   if (circuit) drawCircuit();   // the track straight away, before anything from OpenF1

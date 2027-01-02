@@ -94,18 +94,18 @@ async function loadDominance() {
   if (!alive) return;
   drawPicker();
   const mine = D;
-  for (const n of dom.pick) {
-    if (dom.data[n]) continue;
-    const L = fastestLap(D.byDriver[n] || []); if (!L) continue;
+  await Promise.all(dom.pick.map(async n => {   // together: none needs another (of1() spaces the requests out)
+    if (dom.data[n]) return;
+    const L = fastestLap(D.byDriver[n] || []); if (!L) return;
     dom.data[n] = "loading"; drawDominance();
     try {
       const pts = (await of1(`location?session_key=${D.sess.session_key}&driver_number=${n}&date>=${iso(L.start)}&date<=${iso(L.start + L.dur * 1000)}`, { ttl: 7 * 86400000 })).filter(p => p.x || p.y);
       if (!alive || D !== mine) return;
       dom.data[n] = { lap: L, pts: pts.map(p => ({ t: Date.parse(p.date), x: p.x, y: p.y })) };
-    } catch (e) { dom.data[n] = null; }
+    } catch (e) { if (!alive || D !== mine) return; dom.data[n] = null; }
     drawDominance();
-  }
-  drawDominance();
+  }));
+  if (alive && D === mine) drawDominance();
 }
 function drawPicker() {
   $("domPick").innerHTML = (dom.order || []).map(n => { const d = info(n);
